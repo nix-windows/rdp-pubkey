@@ -124,9 +124,10 @@ pub const AP_REQUEST: u32 = 5;
 pub const VERIFY: u32 = 6;
 pub const ALERT: u32 = 7;
 
-/// key usages for VERIFY checksums
-pub const USAGE_INITIATOR: u32 = 23;
-pub const USAGE_ACCEPTOR: u32 = 25;
+/// key usages for VERIFY checksums: Windows' acceptor checksums with 23 (checked against MIT
+/// krb5's krb5_c_make_checksum over a real transcript), so the initiator's is 25
+pub const USAGE_INITIATOR: u32 = 25;
+pub const USAGE_ACCEPTOR: u32 = 23;
 /// hmac-sha1-96-aes256
 pub const CKSUM_AES256: u32 = 16;
 
@@ -168,7 +169,8 @@ pub fn exchange(kind: u32, seq: u32, conv: &[u8; 16], scheme: &[u8; 16], data: &
 }
 
 pub fn verify(seq: u32, conv: &[u8; 16], scheme: &[u8; 16], checksum: &[u8]) -> Vec<u8> {
-    let hl = HEADER_LEN + 16 + 20;
+    // the checksum structure is padded to 24 bytes, as Windows sends it
+    let hl = HEADER_LEN + 16 + 24;
     let mut m = header(VERIFY, seq, hl, hl + checksum.len(), conv);
     m.extend_from_slice(scheme);
     m.extend_from_slice(&20u32.to_le_bytes()); // checksum header length
@@ -176,6 +178,7 @@ pub fn verify(seq: u32, conv: &[u8; 16], scheme: &[u8; 16], checksum: &[u8]) -> 
     m.extend_from_slice(&CKSUM_AES256.to_le_bytes());
     m.extend_from_slice(&(hl as u32).to_le_bytes());
     m.extend_from_slice(&(checksum.len() as u32).to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
     m.extend_from_slice(checksum);
     m
 }

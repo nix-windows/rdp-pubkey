@@ -16,20 +16,21 @@ use std::sync::{LazyLock, Mutex};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID, NTSTATUS};
 use windows_sys::Win32::NetworkManagement::NetManagement::{UF_ACCOUNTDISABLE, UF_LOCKOUT};
 use windows_sys::Win32::Security::Authentication::Identity::{
-    LsaTokenInformationV2, SecBuffer, SecBufferDesc, SecPkgContext_NegoKeys, SecPkgContext_Sizes,
-    SecSessionPrimaryCred, ASC_REQ_ALLOCATE_MEMORY, ASC_RET_ALLOCATED_MEMORY,
+    LsaDeregisterLogonProcess, LsaFreeReturnBuffer, LsaLogonUser, LsaLookupAuthenticationPackage,
+    LsaRegisterLogonProcess, SecBuffer, SecBufferDesc, SecPkgContext_NegoKeys, SecPkgContext_Sizes,
+    LSA_STRING, SECURITY_LOGON_TYPE, ASC_REQ_ALLOCATE_MEMORY, ASC_RET_ALLOCATED_MEMORY,
     ASC_RET_CONFIDENTIALITY, ASC_RET_INTEGRITY, ASC_RET_MUTUAL_AUTH, ASC_RET_REPLAY_DETECT,
     ASC_RET_SEQUENCE_DETECT, SECBUFFER_TOKEN, SECPKG_ATTR_NEGO_KEYS, SECPKG_ATTR_SIZES,
     SECPKG_CRED_INBOUND,
 };
 use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
-use windows_sys::Win32::Security::{AllocateLocallyUniqueId, SecurityImpersonation, TOKEN_SOURCE};
+use windows_sys::Win32::Security::{AllocateLocallyUniqueId, QUOTA_LIMITS, TOKEN_SOURCE};
 
 use rdppk::negoex::{self, Keys, Server, RANDOM_LEN, TRAILER};
 
-use crate::ap::{local_account, lsa, lsa_alloc, lsa_free, wide};
+use crate::ap::{issue_ticket, local_account, lsa, lsa_alloc, wide};
 use crate::machine::{computer_name, Windows};
-use crate::token::Sids;
+
 use crate::{guard, log, status};
 
 /// the inbound credential handle: there is only one kind
@@ -96,6 +97,7 @@ pub unsafe extern "system" fn acquire_credentials_handle(
     cred: *mut usize,
     expiry: *mut i64,
 ) -> NTSTATUS {
+    log(format_args!("negoex: AcquireCredentialsHandle (use {use_:#x})"));
     if use_ & SECPKG_CRED_INBOUND == 0 {
         return status::SEC_E_UNSUPPORTED_FUNCTION;
     }
@@ -120,8 +122,9 @@ pub unsafe extern "system" fn query_meta_data(
     _req: u32,
     len: *mut u32,
     data: *mut *mut u8,
-    _ctx: *mut usize,
+    ctx: *mut usize,
 ) -> NTSTATUS {
+    log(format_args!("negoex: QueryMetaData (cred {_cred:#x}, ctx {:#x})", *ctx));
     let b = lsa_alloc(METADATA.len());
     if b.is_null() {
         return status::NO_MEMORY;
@@ -140,6 +143,7 @@ pub unsafe extern "system" fn exchange_meta_data(
     _data: *const u8,
     _ctx: *mut usize,
 ) -> NTSTATUS {
+    log(format_args!("negoex: ExchangeMetaData (cred {_cred:#x}, {_len} bytes)"));
     status::SUCCESS
 }
 
@@ -177,61 +181,70 @@ unsafe fn put_output(out: *mut SecBufferDesc, req: u32, data: &[u8], attrs: &mut
     status::SUCCESS
 }
 
-/// A network logon session and token for a local account, made by LSA
+/// A network logon for a local account the exchange authenticated: LsaLogonUser to this package
+/// with a one-time ticket (`ap.rs`), so LSA makes the logon session and token as for any logon,
+/// names, audit and all. The token, in LSASS
 unsafe fn network_token(user: &str) -> Result<HANDLE, NTSTATUS> {
     let (name, flags) = local_account(&wide(user)).ok_or(status::LOGON_FAILURE)?;
     if flags & (UF_ACCOUNTDISABLE | UF_LOCKOUT) != 0 {
         return Err(status::ACCOUNT_RESTRICTION);
     }
-    let computer = wide(&computer_name().unwrap_or_default());
-    let logon_type = windows_sys::Win32::Security::Authentication::Identity::SECURITY_LOGON_TYPE(3);
-    let sids = Sids::of(&computer, &name, logon_type).ok_or(status::NO_SUCH_USER)?;
-    let info = sids.token_information(lsa_alloc).ok_or(status::NO_MEMORY)?;
-    let l = lsa().ok_or(status::INTERNAL_ERROR)?;
-    let (Some(create_session), Some(create_token)) = (l.CreateLogonSession, l.CreateTokenEx) else {
-        lsa_free(info as _);
-        return Err(status::INTERNAL_ERROR);
+    let rnd = random::<32>().ok_or(status::INTERNAL_ERROR)?;
+    let ticket = issue_ticket(&String::from_utf16_lossy(&name), &rnd);
+    let lsa_string = |s: &'static [u8]| LSA_STRING {
+        Length: (s.len() - 1) as u16,
+        MaximumLength: s.len() as u16,
+        Buffer: s.as_ptr() as *mut u8,
     };
-    let mut luid: LUID = zeroed();
-    if AllocateLocallyUniqueId(&mut luid) == 0 {
-        lsa_free(info as _);
-        return Err(status::NO_MEMORY);
-    }
-    let st = create_session(&mut luid);
+    let mut h: HANDLE = ptr::null_mut();
+    let mut mode = 0u32;
+    let st = LsaRegisterLogonProcess(&lsa_string(b"rdppk-negoex\0"), &mut h, &mut mode);
     if st != 0 {
-        lsa_free(info as _);
         return Err(st);
     }
-    let mut source: TOKEN_SOURCE = zeroed();
-    for (d, s) in source.SourceName.iter_mut().zip(b"rdppk\0\0\0") {
-        *d = *s as _;
-    }
-    AllocateLocallyUniqueId(&mut source.SourceIdentifier);
-    let mut token: HANDLE = ptr::null_mut();
-    let mut sub: NTSTATUS = 0;
-    // LSA takes the token information, freed by it
-    let st = create_token(
-        &luid,
-        &source,
-        logon_type,
-        SecurityImpersonation,
-        LsaTokenInformationV2,
-        info as *const c_void,
-        ptr::null(),
-        ptr::null(),
-        ptr::null(),
-        ptr::null(),
-        SecSessionPrimaryCred,
-        &mut token,
-        &mut sub,
-    );
-    if st != 0 {
-        if let Some(delete) = l.DeleteLogonSession {
-            delete(&luid);
+    let r = (|| {
+        let mut pkg = 0u32;
+        let st = LsaLookupAuthenticationPackage(h, &lsa_string(b"rdppk\0"), &mut pkg);
+        if st != 0 {
+            return Err(st);
         }
-        return Err(st);
-    }
-    Ok(token)
+        let mut buf = rdppk::logon::pack(&name, &ticket, None);
+        let abs = rdppk::logon::pack(&name, &ticket, Some(buf.as_ptr() as u64));
+        buf.copy_from_slice(&abs);
+        let mut source: TOKEN_SOURCE = zeroed();
+        for (d, s) in source.SourceName.iter_mut().zip(b"rdppk\0\0\0") {
+            *d = *s as _;
+        }
+        AllocateLocallyUniqueId(&mut source.SourceIdentifier);
+        let mut profile: *mut c_void = ptr::null_mut();
+        let mut plen = 0u32;
+        let mut luid: LUID = zeroed();
+        let mut token: HANDLE = ptr::null_mut();
+        let mut quotas: QUOTA_LIMITS = zeroed();
+        let mut sub = 0i32;
+        let st = LsaLogonUser(
+            h,
+            &lsa_string(b"rdppk-negoex\0"),
+            SECURITY_LOGON_TYPE(3),
+            pkg,
+            buf.as_ptr() as _,
+            buf.len() as u32,
+            ptr::null(),
+            &source,
+            &mut profile,
+            &mut plen,
+            &mut luid,
+            &mut token,
+            &mut quotas,
+            &mut sub,
+        );
+        if !profile.is_null() {
+            LsaFreeReturnBuffer(profile);
+        }
+        if st != 0 { Err(st) } else { Ok(token) }
+    })();
+    LsaDeregisterLogonProcess(h);
+    r
 }
 
 /// The context handed to the caller's process: the protection keys, and the token duplicated
@@ -276,13 +289,11 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
     mapped: *mut bool,
     data: *mut SecBuffer,
 ) -> NTSTATUS {
+    log(format_args!("negoex: AcceptLsaModeContext (cred {cred:#x}, ctx {ctx:#x})"));
     *mapped = false;
     *attrs = 0;
     if !expiry.is_null() {
         *expiry = i64::MAX;
-    }
-    if cred != SERVER_CRED {
-        return SEC_E_INVALID_HANDLE;
     }
     let Some(i) = token_buffer(input) else { return SEC_E_INVALID_TOKEN };
     if i.pvBuffer.is_null() || i.cbBuffer == 0 {
@@ -342,6 +353,7 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
 }
 
 pub unsafe extern "system" fn delete_context(ctx: usize) -> NTSTATUS {
+    log(format_args!("negoex: DeleteContext {ctx:#x}"));
     match contexts().remove(&ctx) {
         Some(c) => {
             if !c.token.is_null() {
@@ -355,11 +367,19 @@ pub unsafe extern "system" fn delete_context(ctx: usize) -> NTSTATUS {
 
 /// NEGOEX asks for its key (NEGO_KEYS); CredSSP's sizes are answered here too
 pub unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, buf: *mut c_void) -> NTSTATUS {
+    log(format_args!("negoex: QueryContextAttributes (ctx {ctx:#x}, attr {attr})"));
     match attr {
         SECPKG_ATTR_NEGO_KEYS => {
             let map = contexts();
-            let Some(Ctx { server: Server::Done { keys, .. }, .. }) = map.get(&ctx) else {
-                return SEC_E_INVALID_HANDLE;
+            let k = &mut *(buf as *mut SecPkgContext_NegoKeys);
+            let keys = match map.get(&ctx) {
+                Some(Ctx { server: Server::Done { keys, .. }, .. }) => keys,
+                // NegoExtender asks after every step: no keys yet
+                Some(_) => {
+                    *k = zeroed();
+                    return status::SUCCESS;
+                }
+                None => return SEC_E_INVALID_HANDLE,
             };
             let (a, b) = (lsa_alloc(32), lsa_alloc(32));
             if a.is_null() || b.is_null() {
@@ -367,7 +387,6 @@ pub unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, bu
             }
             ptr::copy_nonoverlapping(keys.negoex.as_ptr(), a, 32);
             ptr::copy_nonoverlapping(keys.negoex.as_ptr(), b, 32);
-            let k = &mut *(buf as *mut SecPkgContext_NegoKeys);
             k.KeyType = ETYPE_AES256;
             k.KeyLength = 32;
             k.KeyValue = a;

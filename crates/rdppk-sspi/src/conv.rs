@@ -23,6 +23,7 @@ enum State {
     Start,
     Hello(Client),
     Proved,
+    Verified,
     Done,
     Failed,
 }
@@ -72,6 +73,9 @@ impl Conversation {
         let msgs = wire::split(token).ok_or("malformed NEGOEX token")?;
         let (mut challenge, mut verified) = (None, false);
         for m in msgs {
+            if std::env::var_os("RDPPK_DEBUG").is_some() {
+                eprintln!("rdppk-sspi: received NEGOEX type {} seq {} ({} bytes)", m.kind, m.seq, m.raw.len());
+            }
             if m.conv != self.conv {
                 return Err("NEGOEX conversation id mismatch".into());
             }
@@ -83,6 +87,12 @@ impl Conversation {
                     let keys = self.keys.as_ref().ok_or("VERIFY before the keys")?;
                     let (kind, value) = m.checksum().ok_or("malformed VERIFY")?;
                     let want = checksum(&keys.negoex, USAGE_ACCEPTOR, &self.transcript);
+                    if let Some(d) = std::env::var_os("RDPPK_DUMP") {
+                        let d = std::path::PathBuf::from(d);
+                        let _ = std::fs::write(d.join("key"), keys.negoex);
+                        let _ = std::fs::write(d.join("transcript"), &self.transcript);
+                        let _ = std::fs::write(d.join("verify"), m.raw);
+                    }
                     if kind != CKSUM_AES256 || value != want {
                         return Err("the acceptor's VERIFY checksum is wrong".into());
                     }
@@ -91,6 +101,8 @@ impl Conversation {
                 ALERT => return Err("NEGOEX alert from the acceptor".into()),
                 _ => {}
             }
+            // one sequence for the conversation, both directions
+            self.seq = m.seq.wrapping_add(1);
             self.transcript.extend_from_slice(m.raw);
         }
         Ok((challenge, verified))
@@ -132,8 +144,12 @@ impl Conversation {
                 let mut out = Vec::new();
                 let (seq, conv) = (self.seq, self.conv);
                 self.send(&mut out, exchange(AP_REQUEST, seq, &conv, &AUTH_SCHEME, &proof));
-                let ck = checksum(&self.keys.as_ref().expect("keys").negoex, USAGE_INITIATOR, &self.transcript);
-                self.send(&mut out, wire::verify(seq + 1, &conv, &AUTH_SCHEME, &ck));
+                // Windows takes the initiator's VERIFY only once it has the key itself, after its
+                // AcceptLsaModeContext of the proof: so it goes with the next message, not this one
+                if std::env::var_os("RDPPK_EARLY_VERIFY").is_some() {
+                    let ck = checksum(&self.keys.as_ref().expect("keys").negoex, USAGE_INITIATOR, &self.transcript);
+                    self.send(&mut out, wire::verify(seq + 1, &conv, &AUTH_SCHEME, &ck));
+                }
                 self.state = State::Proved;
                 Ok((neg_token_resp(&out, None), false))
             }
@@ -146,9 +162,27 @@ impl Conversation {
                 if !verified {
                     return Err("no VERIFY from the acceptor".into());
                 }
-                if resp.state != Some(ACCEPT_COMPLETED) {
-                    return Err(format!("SPNEGO state {:?} after VERIFY", resp.state));
+                // our VERIFY, now that the acceptor has the key
+                let mut out = Vec::new();
+                if std::env::var_os("RDPPK_EARLY_VERIFY").is_none() {
+                    let (seq, conv) = (self.seq, self.conv);
+                    let ck = checksum(&self.keys.as_ref().expect("keys").negoex, USAGE_INITIATOR, &self.transcript);
+                    self.send(&mut out, wire::verify(seq, &conv, &AUTH_SCHEME, &ck));
                 }
+                if resp.state == Some(ACCEPT_COMPLETED) {
+                    self.state = State::Done;
+                    let token = if out.is_empty() { out } else { neg_token_resp(&out, None) };
+                    return Ok((token, true));
+                }
+                self.state = State::Verified;
+                Ok((neg_token_resp(&out, None), false))
+            }
+            State::Verified => {
+                let resp = parse_neg_token_resp(input).ok_or("malformed SPNEGO reply")?;
+                if resp.state != Some(ACCEPT_COMPLETED) {
+                    return Err(format!("SPNEGO state {:?} after our VERIFY", resp.state));
+                }
+                self.receive(&resp.token)?;
                 self.state = State::Done;
                 Ok((Vec::new(), true))
             }

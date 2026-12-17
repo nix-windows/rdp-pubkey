@@ -58,7 +58,7 @@ pub(crate) fn lsa_free(p: *mut c_void) {
 }
 
 /// a UNICODE_STRING and its characters in one block of LSA's heap
-fn lsa_ustring(s: &[u16]) -> *mut LSA_UNICODE_STRING {
+pub(crate) fn lsa_ustring(s: &[u16]) -> *mut LSA_UNICODE_STRING {
     let n = s.len() * 2;
     let hdr = size_of::<LSA_UNICODE_STRING>();
     let u = lsa_alloc(hdr + n + 2) as *mut LSA_UNICODE_STRING;
@@ -192,6 +192,16 @@ unsafe extern "system" fn logon_user_ex2(
             return status::ACCOUNT_LOCKED_OUT;
         }
         let name = String::from_utf16_lossy(&user);
+        if logon.token.starts_with(TICKET_PREFIX) {
+            match redeem_ticket(logon.token) {
+                Some(u) if u.eq_ignore_ascii_case(&name) => log(format_args!("{name}: authenticated by NEGOEX")),
+                _ => {
+                    log(format_args!("{name}: unknown ticket"));
+                    *sub = status::WRONG_PASSWORD;
+                    return status::LOGON_FAILURE;
+                }
+            }
+        } else {
         match CHECKER.check(&Windows, &name, logon.token) {
             Ok((line, from)) => log(format_args!("{name}: accepted, key on line {} of {from}", line + 1)),
             Err(r) => {
@@ -207,6 +217,7 @@ unsafe extern "system" fn logon_user_ex2(
                 *sub = status::WRONG_PASSWORD;
                 return status::LOGON_FAILURE;
             }
+        }
         }
 
         let computer = wide(&computer_name().unwrap_or_default());
@@ -330,4 +341,31 @@ pub unsafe extern "system" fn SpLsaModeInitialize(
     *tables = &TABLE.0;
     *count = 1;
     status::SUCCESS
+}
+
+// ---- tickets: how the NEGOEX context (ctx.rs), having authenticated a user itself, logs them
+// on through LSA like any other logon (names, audit, the token), by LsaLogonUser to this very
+// package with a one-time ticket only this process knows ----
+
+/// the token's prefix for a ticket
+pub const TICKET_PREFIX: &[u8] = b"rdppk-ticket:";
+
+/// tickets issued, not yet used: the ticket (hex) and the user, with when it was issued
+static TICKETS: std::sync::Mutex<Vec<(Vec<u8>, String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// A ticket for `user`, good once, for a minute
+pub fn issue_ticket(user: &str, random: &[u8; 32]) -> Vec<u8> {
+    let mut t = TICKET_PREFIX.to_vec();
+    t.extend(random.iter().flat_map(|b| format!("{b:02x}").into_bytes()));
+    let mut v = TICKETS.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(_, _, at)| at.elapsed().as_secs() < 60);
+    v.push((t.clone(), user.to_owned(), std::time::Instant::now()));
+    t
+}
+
+/// The user a ticket was issued for, consuming it
+fn redeem_ticket(token: &[u8]) -> Option<String> {
+    let mut v = TICKETS.lock().unwrap_or_else(|e| e.into_inner());
+    let i = v.iter().position(|(t, _, at)| t == token && at.elapsed().as_secs() < 60)?;
+    Some(v.swap_remove(i).1)
 }
