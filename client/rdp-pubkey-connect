@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# RDP to a Windows machine running rdp-pubkey, logging on with an SSH key: an SSH tunnel to its
+# RDP port, then FreeRDP with a fresh token (rdp-pubkey-token) as the password. No NLA (the
+# token is checked at the logon screen), TLS from the tunnel's end.
+#
+#   rdp-pubkey-connect <user>@<host> -k <key> [<FreeRDP options>...]
+#
+# FREERDP picks the client (default: xfreerdp). The tunnel uses local port 13389.
+set -euo pipefail
+dest=${1:?usage: rdp-pubkey-connect <user>@<host> -k <key> [freerdp options...]}
+shift
+[ "${1:-}" = -k ] || { echo "need -k <key>" >&2; exit 2; }
+key=$2
+shift 2
+user=${dest%@*}
+here=$(dirname "$0")
+ssh_opts=(${RDPPK_SSH_OPTS:-})
+
+ssh "${ssh_opts[@]}" -f -N -o ExitOnForwardFailure=yes -L 13389:127.0.0.1:3389 "$dest"
+trap 'pkill -f "13389:127.0.0.1:3389 $dest" || true' EXIT
+# the token names the machine as Windows knows it
+host=$(ssh "${ssh_opts[@]}" "$dest" hostname | tr -d '\r')
+token=$("$here/rdp-pubkey-token" -u "$user" -H "$host" -k "$key")
+"${FREERDP:-xfreerdp}" /v:127.0.0.1:13389 /u:"$user" /p:"$token" /sec:tls /cert:ignore "$@"

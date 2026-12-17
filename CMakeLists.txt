@@ -4,6 +4,9 @@ project(rdp-pubkey C CXX)
 # LSASS and LogonUI load these by name, with nothing of ours on their DLL search path: the CRT
 # goes in statically (clang's GNU driver, targeting msvc)
 add_compile_options(-fms-runtime-lib=static)
+# but the UCRT, part of Windows, dynamically: libressl is built against it as a DLL (the "hybrid
+# CRT", static vcruntime with ucrtbase.dll)
+add_link_options(LINKER:/nodefaultlib:libucrt.lib LINKER:/defaultlib:ucrt.lib)
 
 find_path(LIBRESSL_INCLUDE openssl/curve25519.h REQUIRED)
 find_library(LIBRESSL_CRYPTO NAMES crypto libcrypto REQUIRED)

@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $lsa = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
 $ppl = (Get-ItemProperty $lsa -Name RunAsPPL -ErrorAction SilentlyContinue).RunAsPPL
 if ($ppl) {
-  Write-Warning "RunAsPPL is $ppl: setting it to 0; LSASS loads the DLL only after a reboot"
+  Write-Warning "RunAsPPL is ${ppl}: setting it to 0; LSASS loads the DLL only after a reboot"
   Set-ItemProperty $lsa -Name RunAsPPL -Value 0 -Type DWord
 }
 

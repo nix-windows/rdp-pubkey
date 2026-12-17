@@ -167,7 +167,7 @@ class Credential : public ICredentialProviderCredential {
     HANDLE lsa;
     if (LsaConnectUntrusted(&lsa)) return E_FAIL;
     LSA_STRING name = {(USHORT)strlen(MSV1_0_PACKAGE_NAME),
-                       (USHORT)strlen(MSV1_0_PACKAGE_NAME) + 1,
+                       (USHORT)(strlen(MSV1_0_PACKAGE_NAME) + 1),
                        const_cast<char *>(MSV1_0_PACKAGE_NAME)};
     ULONG pkg;
     NTSTATUS st = LsaLookupAuthenticationPackage(lsa, &name, &pkg);
@@ -272,12 +272,12 @@ class Provider : public ICredentialProvider {
 
 // ---- the filter ----
 
-class Filter : public ICredentialProviderFilter {
+class TokenFilter : public ICredentialProviderFilter {
   LONG refs_ = 1;
 
  public:
-  Filter() { InterlockedIncrement(&g_refs); }
-  ~Filter() { InterlockedDecrement(&g_refs); }
+  TokenFilter() { InterlockedIncrement(&g_refs); }
+  ~TokenFilter() { InterlockedDecrement(&g_refs); }
   IFACEMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }
   IFACEMETHODIMP_(ULONG) Release() override {
     LONG r = InterlockedDecrement(&refs_);
@@ -351,7 +351,7 @@ class Factory : public IClassFactory {
 };
 
 static Factory<Provider> g_provider_factory;
-static Factory<Filter> g_filter_factory;
+static Factory<TokenFilter> g_filter_factory;
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {

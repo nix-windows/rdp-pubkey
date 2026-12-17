@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
   NTSTATUS st = LsaRegisterLogonProcess(&proc, &lsa, &mode);
   if (st) return printf("LsaRegisterLogonProcess: 0x%08lx\n", st), 1;
   ULONG pkg;
-  LSA_STRING pname = {(USHORT)strlen(MSV1_0_PACKAGE_NAME), (USHORT)strlen(MSV1_0_PACKAGE_NAME) + 1,
+  LSA_STRING pname = {(USHORT)strlen(MSV1_0_PACKAGE_NAME), (USHORT)(strlen(MSV1_0_PACKAGE_NAME) + 1),
                       MSV1_0_PACKAGE_NAME};
   st = LsaLookupAuthenticationPackage(lsa, &pname, &pkg);
   if (st) return printf("LsaLookupAuthenticationPackage: 0x%08lx\n", st), 1;
