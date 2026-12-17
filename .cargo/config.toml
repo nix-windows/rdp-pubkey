@@ -1,0 +1,7 @@
+# LSASS and LogonUI load our DLLs with nothing of ours on their DLL search path, so they may
+# import only system DLLs: the unwinder (libunwind) goes in statically, which crt-static does on
+# the gnullvm target. The UCRT stays dynamic, part of Windows
+[target.x86_64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static"]
+[target.aarch64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,4 +1,0 @@
-LIBRARY rdppk-cp
-EXPORTS
-  DllGetClassObject PRIVATE
-  DllCanUnloadNow PRIVATE

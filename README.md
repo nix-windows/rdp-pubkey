@@ -29,7 +29,11 @@ ssh-agent or a security key, with no Windows password. **A prototype.**
    and, for an administrator, the UAC split token. Winlogon starts the session.
 
 Key types: ed25519, ECDSA (nistp256/384/521), and their security-key forms (`sk-ssh-ed25519`,
-`sk-ecdsa-sha2-nistp256`, user presence required). The signature code uses LibreSSL.
+`sk-ecdsa-sha2-nistp256`, user presence required).
+
+It is Rust. The parsing and the decision (`crates/rdppk`) are safe code with pure-Rust crypto
+(`ed25519-dalek`, RustCrypto's ECDSA and SHA-2); unsafe code is confined to the LSA, Win32 and
+COM glue in `crates/rdppk-ap` and `crates/rdppk-cp`.
 
 ## Security
 
@@ -56,11 +60,12 @@ Kerberos/NTLM. See the notes in the commit history.
 
 ## Building
 
-The Windows side is a [repkgs](https://github.com/obsidiansystems/repkgs) package for the msvc
-platform, built natively on Windows:
+A cargo workspace. `cargo test -p rdppk` runs the decision's tests anywhere. The Windows side is a
+[repkgs](https://github.com/obsidiansystems/repkgs) `cargo` package (`x86_64-pc-windows-gnullvm`),
+built natively on Windows, its crates vendored from `Cargo.lock`:
 
 ```
-nix-build <repkgs> -A rdp-pubkey --argstr platform x86_64-windows-msvc --arg packages '{ rdp-pubkey = <this repo>/nix; }'
+nix-build <repkgs> -A rdp-pubkey --arg packages '{ rdp-pubkey = <this repo>/nix; }'
 ```
 
 `windows/install.ps1` installs it by hand (WFVM will do it declaratively), then reboot.

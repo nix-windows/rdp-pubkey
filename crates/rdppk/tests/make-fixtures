@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Regenerates fixtures/: a key of each type ssh-keygen makes without a security key, their
+authorized_keys, and a token from each for user "Alice" on computer "WIN-TEST" at a fixed time,
+made as client/rdp-pubkey-token makes them."""
+import base64, os, struct, subprocess, tempfile
+
+T = 1800000000
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+keys = [("ed25519", ["-t", "ed25519"]), ("ecdsa256", ["-t", "ecdsa", "-b", "256"]),
+        ("ecdsa384", ["-t", "ecdsa", "-b", "384"]), ("ecdsa521", ["-t", "ecdsa", "-b", "521"])]
+
+def strings(b):
+    while b:
+        (n,) = struct.unpack(">I", b[:4]); yield b[4:4 + n]; b = b[4 + n:]
+
+auth, tokens = [], []
+with tempfile.TemporaryDirectory() as d:
+    for i, (name, args) in enumerate(keys):
+        k = os.path.join(d, name)
+        subprocess.run(["ssh-keygen", "-q", "-N", "", "-C", name, "-f", k] + args, check=True)
+        auth.append(open(k + ".pub").read().strip())
+        nonce = bytes([i]) * 16
+        msg = f"rdp-pubkey-v1\nalice\nwin-test\n{T}\n{nonce.hex()}".encode()
+        hashalg = ["-O", "hashalg=sha256"] if name == "ecdsa384" else []
+        armored = subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-n", "rdp-pubkey", "-f", k] + hashalg,
+                                 input=msg, capture_output=True, check=True).stdout.decode()
+        blob = base64.b64decode("".join(l for l in armored.splitlines() if l and not l.startswith("-----")))
+        sig = list(strings(blob[10:]))[4]
+        raw = b"\x01" + struct.pack(">Q", T) + nonce + sig
+        tokens.append(f"{name} sshsig1:" + base64.urlsafe_b64encode(raw).decode().rstrip("="))
+# a comment, an option with a quoted space, a blank line and CRLF, as such files have
+lines = ["# rdp-pubkey test keys", auth[0], 'command="echo hi there",no-pty ' + auth[1], "", auth[2] + "\r", auth[3]]
+open(os.path.join(here, "authorized_keys"), "w").write("\n".join(lines) + "\n")
+open(os.path.join(here, "tokens"), "w").write("\n".join(tokens) + "\n")

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/rdppk", "crates/rdppk-ap", "crates/rdppk-cp", "crates/rdppk-lsatest"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["John Ericson"]
+
+[profile.release]
+# LSASS and LogonUI must not unwind into foreign frames; abort is what a crash there means anyway
+panic = "abort"
+lto = true
+codegen-units = 1
