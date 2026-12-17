@@ -108,7 +108,7 @@ static NTSTATUS NTAPI query_meta_data(LSA_SEC_HANDLE cred, PUNICODE_STRING targe
   memcpy(b, md, sizeof md - 1);
   *data = b;
   *len = sizeof md - 1;
-  if (!*ctx) *ctx = 0x2001;
+  /* no context yet: InitLsaModeContext makes it */
   return STATUS_SUCCESS;
 }
 
@@ -118,7 +118,7 @@ static NTSTATUS NTAPI exchange_meta_data(LSA_SEC_HANDLE cred, PUNICODE_STRING ta
   (void)data;
   logline("ExchangeMetaData: cred %p req 0x%lx len %lu ctx %p", (void *)cred, req, len,
           (void *)*ctx);
-  if (!*ctx) *ctx = 0x2002;
+  /* no context yet: AcceptLsaModeContext makes it */
   return STATUS_SUCCESS;
 }
 
@@ -179,17 +179,49 @@ static NTSTATUS NTAPI delete_context(LSA_SEC_HANDLE ctx) {
   return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI query_context_attributes(LSA_SEC_HANDLE ctx, ULONG attr, PVOID buf) {
+static NTSTATUS NTAPI set_context_attributes(LSA_SEC_HANDLE ctx, ULONG attr, PVOID buf, ULONG len) {
   (void)buf;
-  logline("QueryContextAttributes %p attr %lu", (void *)ctx, attr);
-  return SEC_E_UNSUPPORTED_FUNCTION;
+  logline("SetContextAttributes %p attr %lu (%lu bytes)", (void *)ctx, attr, len);
+  return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI unsupported(void) {
-  logline("an unsupported entry point");
-  return SEC_E_UNSUPPORTED_FUNCTION;
+static NTSTATUS NTAPI query_context_attributes(LSA_SEC_HANDLE ctx, ULONG attr, PVOID buf) {
+  logline("QueryContextAttributes %p attr %lu", (void *)ctx, attr);
+  /* 24: SECPKG_ATTR_PROMPTING_NEEDED (a ULONG, no) */
+  if (attr == 24) {
+    *(ULONG *)buf = 0;
+    return STATUS_SUCCESS;
+  }
+  if (attr != SECPKG_ATTR_NEGO_KEYS) return SEC_E_UNSUPPORTED_FUNCTION;
+  /* a fixed key, for the probe: NEGOEX checksums its messages with it (RFC 3961,
+   * aes128-cts-hmac-sha1-96) */
+  static const UCHAR key[16] = "rdppk-probe-key!";
+  SecPkgContext_NegoKeys *k = buf;
+  k->KeyType = k->VerifyKeyType = 17;
+  k->KeyLength = k->VerifyKeyLength = 16;
+  k->KeyValue = lsa->AllocateLsaHeap(16);
+  k->VerifyKeyValue = lsa->AllocateLsaHeap(16);
+  if (!k->KeyValue || !k->VerifyKeyValue) return STATUS_NO_MEMORY;
+  memcpy(k->KeyValue, key, 16);
+  memcpy(k->VerifyKeyValue, key, 16);
+  return STATUS_SUCCESS;
 }
-#define STUB(field) table.field = (void *)unsupported
+
+#define STUB(field) table.field = (void *)unsupported_##field
+#define UNSUPPORTED(field)                         \
+  static NTSTATUS NTAPI unsupported_##field(void) { \
+    logline("unsupported: " #field);              \
+    return SEC_E_UNSUPPORTED_FUNCTION;             \
+  }
+UNSUPPORTED(QueryCredentialsAttributes)
+UNSUPPORTED(SaveCredentials)
+UNSUPPORTED(GetCredentials)
+UNSUPPORTED(DeleteCredentials)
+UNSUPPORTED(ApplyControlToken)
+UNSUPPORTED(GetUserInfo)
+UNSUPPORTED(SetExtendedInformation)
+UNSUPPORTED(SetCredentialsAttributes)
+UNSUPPORTED(AcceptCredentials)
 
 static SECPKG_FUNCTION_TABLE table;
 
@@ -216,7 +248,7 @@ __declspec(dllexport) NTSTATUS NTAPI SpLsaModeInitialize(ULONG lsa_version, PULO
   STUB(ApplyControlToken);
   STUB(GetUserInfo);
   STUB(SetExtendedInformation);
-  STUB(SetContextAttributes);
+  table.SetContextAttributes = set_context_attributes;
   STUB(SetCredentialsAttributes);
   STUB(AcceptCredentials);
   *version = SECPKG_INTERFACE_VERSION_6;
