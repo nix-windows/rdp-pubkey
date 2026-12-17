@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod logon;
+pub mod negoex;
 pub mod sshsig;
 mod wire;
 
