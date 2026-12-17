@@ -241,6 +241,39 @@ impl Signing {
     }
 }
 
+// ---- message protection (what CredSSP's EncryptMessage/DecryptMessage become) ----
+
+/// the bytes protection adds: a ChaCha20-Poly1305 tag, in the SECBUFFER_TOKEN
+pub const TRAILER: usize = 16;
+
+fn nonce(seq: u32, dir: u8) -> chacha20poly1305::Nonce {
+    let mut n = [0u8; 12];
+    n[0] = dir;
+    n[8..].copy_from_slice(&seq.to_be_bytes());
+    n.into()
+}
+
+/// Encrypts `data` in place with one direction's key; returns the tag. `dir` separates the two
+/// directions' nonces besides their keys (0 client to server, 1 server to client)
+pub fn seal(key: &[u8; 32], dir: u8, seq: u32, data: &mut [u8]) -> [u8; TRAILER] {
+    use chacha20poly1305::{aead::AeadInPlace, ChaCha20Poly1305, KeyInit};
+    let c = ChaCha20Poly1305::new(key.into());
+    // encrypt_in_place_detached fails only on messages over 256 GiB
+    c.encrypt_in_place_detached(&nonce(seq, dir), b"", data).expect("seal").into()
+}
+
+/// Decrypts `data` in place, if the tag verifies
+pub fn open(key: &[u8; 32], dir: u8, seq: u32, data: &mut [u8], tag: &[u8]) -> Result<(), Error> {
+    use chacha20poly1305::{aead::AeadInPlace, ChaCha20Poly1305, KeyInit, Tag};
+    if tag.len() != TRAILER {
+        return Err(Error::Malformed);
+    }
+    let c = ChaCha20Poly1305::new(key.into());
+    let tag: [u8; TRAILER] = tag.try_into().map_err(|_| Error::Malformed)?;
+    c.decrypt_in_place_detached(&nonce(seq, dir), b"", data, &Tag::from(tag))
+        .map_err(|_| Error::BadSignature)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +359,20 @@ mod tests {
         s2.step(&hello, &[10; 64], &m).unwrap();
         assert_eq!(s2.step(&proof, &[0; 64], &m), Err(Error::BadSignature));
         assert_eq!(s1.step(&proof, &[0; 64], &m), Ok(None));
+    }
+
+    #[test]
+    fn protection() {
+        let k = [3u8; 32];
+        let mut m = b"hello".to_vec();
+        let tag = seal(&k, 0, 7, &mut m);
+        assert_ne!(m, b"hello");
+        let mut wrong = m.clone();
+        assert!(open(&k, 1, 7, &mut wrong, &tag).is_err());
+        let mut wrong = m.clone();
+        assert!(open(&k, 0, 8, &mut wrong, &tag).is_err());
+        open(&k, 0, 7, &mut m, &tag).unwrap();
+        assert_eq!(m, b"hello");
     }
 
     #[test]

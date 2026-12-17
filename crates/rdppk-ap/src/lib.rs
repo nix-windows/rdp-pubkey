@@ -14,7 +14,9 @@
 
 mod ap;
 mod machine;
+mod ctx;
 mod sp;
+mod user;
 mod token;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

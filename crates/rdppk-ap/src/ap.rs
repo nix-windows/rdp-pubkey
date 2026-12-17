@@ -14,7 +14,7 @@ use windows_sys::Win32::Security::AllocateLocallyUniqueId;
 use windows_sys::Win32::Security::Authentication::Identity::{
     LsaTokenInformationV2, MsV1_0InteractiveProfile, LSA_DISPATCH_TABLE, LSA_SECPKG_FUNCTION_TABLE,
     LSA_STRING, LSA_TOKEN_INFORMATION_TYPE, LSA_UNICODE_STRING, MSV1_0_INTERACTIVE_PROFILE,
-    SECPKG_FUNCTION_TABLE, SECPKG_INTERFACE_VERSION, SECPKG_PRIMARY_CRED,
+    SECPKG_FUNCTION_TABLE, SECPKG_INTERFACE_VERSION_6, SECPKG_PRIMARY_CRED,
     SECPKG_SUPPLEMENTAL_CRED_ARRAY, SECURITY_LOGON_TYPE,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
@@ -37,12 +37,12 @@ pub fn set_lsa(t: *const LSA_SECPKG_FUNCTION_TABLE) {
 }
 
 /// LSA's function table. Set before any logon (SpInitialize comes first)
-fn lsa() -> Option<&'static LSA_SECPKG_FUNCTION_TABLE> {
+pub(crate) fn lsa() -> Option<&'static LSA_SECPKG_FUNCTION_TABLE> {
     // SAFETY: LSA's table lives as long as the process
     unsafe { LSA.load(Ordering::Acquire).as_ref() }
 }
 
-fn lsa_alloc(n: usize) -> *mut u8 {
+pub(crate) fn lsa_alloc(n: usize) -> *mut u8 {
     match (lsa().and_then(|l| l.AllocateLsaHeap), u32::try_from(n)) {
         // SAFETY: LSA's allocator
         (Some(f), Ok(n)) => unsafe { f(n) as *mut u8 },
@@ -50,7 +50,7 @@ fn lsa_alloc(n: usize) -> *mut u8 {
     }
 }
 
-fn lsa_free(p: *mut c_void) {
+pub(crate) fn lsa_free(p: *mut c_void) {
     if let Some(f) = lsa().and_then(|l| l.FreeLsaHeap) {
         // SAFETY: p came from AllocateLsaHeap
         unsafe { f(p) }
@@ -77,12 +77,12 @@ fn lsa_ustring(s: &[u16]) -> *mut LSA_UNICODE_STRING {
     u
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
 /// The account: local, with its flags and its name as SAM spells it
-fn local_account(user: &[u16]) -> Option<(Vec<u16>, u32)> {
+pub(crate) fn local_account(user: &[u16]) -> Option<(Vec<u16>, u32)> {
     let z: Vec<u16> = user.iter().copied().chain([0]).collect();
     let mut buf: *mut u8 = ptr::null_mut();
     // SAFETY: z is NUL-terminated; buf is freed below
@@ -325,7 +325,8 @@ pub unsafe extern "system" fn SpLsaModeInitialize(
     tables: *mut *const SECPKG_FUNCTION_TABLE,
     count: *mut u32,
 ) -> NTSTATUS {
-    *version = SECPKG_INTERFACE_VERSION;
+    // version 6: the table has QueryMetaData and ExchangeMetaData, for NEGOEX
+    *version = SECPKG_INTERFACE_VERSION_6;
     *tables = &TABLE.0;
     *count = 1;
     status::SUCCESS

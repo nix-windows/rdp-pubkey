@@ -12,11 +12,14 @@ use windows_sys::Win32::Foundation::{LUID, NTSTATUS};
 use windows_sys::Win32::Security::Authentication::Identity::{
     SecBuffer, SecBufferDesc, SecPkgInfoA, SecPkgInfoW, LSA_SECPKG_FUNCTION_TABLE,
     LSA_UNICODE_STRING, SECPKG_EXTENDED_INFORMATION, SECPKG_EXTENDED_INFORMATION_CLASS,
-    SECPKG_FLAG_LOGON, SECPKG_FUNCTION_TABLE, SECPKG_ID_NONE, SECPKG_PARAMETERS,
+    SECPKG_FLAG_ACCEPT_WIN32_NAME, SECPKG_FLAG_CONNECTION, SECPKG_FLAG_INTEGRITY, SECPKG_FLAG_LOGON,
+    SECPKG_FLAG_MUTUAL_AUTH, SECPKG_FLAG_NEGOTIABLE2, SECPKG_FLAG_PRIVACY, SECPKG_FUNCTION_TABLE,
+    SECPKG_NEGO2_INFO, SecpkgNego2Info, SECPKG_ID_NONE, SECPKG_PARAMETERS,
     SECPKG_PRIMARY_CRED, SECPKG_SUPPLEMENTAL_CRED, SECURITY_LOGON_TYPE, SECURITY_USER_DATA,
 };
 
-use crate::ap::{set_lsa, PACKAGE_ID};
+use crate::ap::{lsa_alloc, set_lsa, PACKAGE_ID};
+use crate::ctx;
 use crate::status;
 
 const NAME: &[u16] = &utf16::<6>("rdppk");
@@ -52,7 +55,15 @@ unsafe extern "system" fn shutdown() -> NTSTATUS {
 // windows-sys types SpGetInfoFn with SecPkgInfoA; LSA calls it with the W structure
 unsafe extern "system" fn get_info(info: *mut SecPkgInfoA) -> NTSTATUS {
     let info = info as *mut SecPkgInfoW;
-    (*info).fCapabilities = SECPKG_FLAG_LOGON;
+    // a NEGOEX mechanism (Negotiate offers it inside NEGOEX only) that protects messages, as
+    // CredSSP needs
+    (*info).fCapabilities = SECPKG_FLAG_LOGON
+        | SECPKG_FLAG_NEGOTIABLE2
+        | SECPKG_FLAG_CONNECTION
+        | SECPKG_FLAG_INTEGRITY
+        | SECPKG_FLAG_PRIVACY
+        | SECPKG_FLAG_MUTUAL_AUTH
+        | SECPKG_FLAG_ACCEPT_WIN32_NAME;
     (*info).wVersion = 1;
     (*info).wRPCID = SECPKG_ID_NONE as u16;
     (*info).cbMaxToken = 4096;
@@ -70,26 +81,11 @@ unsafe extern "system" fn accept_credentials(
     status::SUCCESS
 }
 
-// ---- the security-context entry points, unsupported until the CredSSP path exists ----
+// ---- the security-context entry points: accepting is in ctx.rs, the rest refuse ----
 
 const NO: NTSTATUS = status::SEC_E_UNSUPPORTED_FUNCTION;
 
-unsafe extern "system" fn acquire_credentials_handle(
-    _principal: *const LSA_UNICODE_STRING,
-    _use: u32,
-    _logon_id: *const LUID,
-    _auth_data: *const c_void,
-    _get_key: *const c_void,
-    _get_key_arg: *const c_void,
-    _cred: *mut usize,
-    _expiry: *mut i64,
-) -> NTSTATUS {
-    NO
-}
 unsafe extern "system" fn query_credentials_attributes(_cred: usize, _attr: u32, _buf: *mut c_void) -> NTSTATUS {
-    NO
-}
-unsafe extern "system" fn free_credentials_handle(_cred: usize) -> NTSTATUS {
     NO
 }
 unsafe extern "system" fn save_credentials(_cred: usize, _creds: *const SecBuffer) -> NTSTATUS {
@@ -118,39 +114,33 @@ unsafe extern "system" fn init_lsa_mode_context(
 ) -> NTSTATUS {
     NO
 }
-#[allow(clippy::too_many_arguments)]
-unsafe extern "system" fn accept_lsa_mode_context(
-    _cred: usize,
-    _ctx: usize,
-    _input: *const SecBufferDesc,
-    _req: u32,
-    _rep: u32,
-    _new_ctx: *mut usize,
-    _output: *mut SecBufferDesc,
-    _attrs: *mut u32,
-    _expiry: *mut i64,
-    _mapped: *mut bool,
-    _data: *mut SecBuffer,
-) -> NTSTATUS {
-    NO
-}
-unsafe extern "system" fn delete_context(_ctx: usize) -> NTSTATUS {
-    NO
-}
 unsafe extern "system" fn apply_control_token(_ctx: usize, _token: *const SecBufferDesc) -> NTSTATUS {
     NO
 }
 unsafe extern "system" fn get_user_info(_logon_id: *const LUID, _flags: u32, _data: *mut *mut SECURITY_USER_DATA) -> NTSTATUS {
     NO
 }
+/// our NEGOEX auth scheme, {5d6e3f0a-8b1c-4e7a-9f2d-0c1b2a3d4e5f}, as its bytes
+pub const AUTH_SCHEME: [u8; 16] =
+    [0x0a, 0x3f, 0x6e, 0x5d, 0x1c, 0x8b, 0x7a, 0x4e, 0x9f, 0x2d, 0x0c, 0x1b, 0x2a, 0x3d, 0x4e, 0x5f];
+
+/// NEGOEX asks for our auth scheme (SecpkgNego2Info)
 unsafe extern "system" fn get_extended_information(
-    _class: SECPKG_EXTENDED_INFORMATION_CLASS,
-    _info: *mut *mut SECPKG_EXTENDED_INFORMATION,
+    class: SECPKG_EXTENDED_INFORMATION_CLASS,
+    info: *mut *mut SECPKG_EXTENDED_INFORMATION,
 ) -> NTSTATUS {
-    NO
-}
-unsafe extern "system" fn query_context_attributes(_ctx: usize, _attr: u32, _buf: *mut c_void) -> NTSTATUS {
-    NO
+    if class != SecpkgNego2Info {
+        return NO;
+    }
+    let i = lsa_alloc(std::mem::size_of::<SECPKG_EXTENDED_INFORMATION>()) as *mut SECPKG_EXTENDED_INFORMATION;
+    if i.is_null() {
+        return status::NO_MEMORY;
+    }
+    *i = std::mem::zeroed();
+    (*i).Class = SecpkgNego2Info;
+    (*i).Info.Nego2Info = SECPKG_NEGO2_INFO { AuthScheme: AUTH_SCHEME, PackageFlags: 0 };
+    *info = i;
+    status::SUCCESS
 }
 unsafe extern "system" fn set_extended_information(
     _class: SECPKG_EXTENDED_INFORMATION_CLASS,
@@ -158,8 +148,9 @@ unsafe extern "system" fn set_extended_information(
 ) -> NTSTATUS {
     NO
 }
+/// Negotiate tells us things (a context deleted, 33); nothing to do
 unsafe extern "system" fn set_context_attributes(_ctx: usize, _attr: u32, _buf: *const c_void, _size: u32) -> NTSTATUS {
-    NO
+    status::SUCCESS
 }
 unsafe extern "system" fn set_credentials_attributes(_cred: usize, _attr: u32, _buf: *const c_void, _size: u32) -> NTSTATUS {
     NO
@@ -171,19 +162,21 @@ pub fn fill(t: &mut SECPKG_FUNCTION_TABLE) {
     t.Shutdown = Some(shutdown);
     t.GetInfo = Some(get_info);
     t.AcceptCredentials = Some(accept_credentials);
-    t.AcquireCredentialsHandleA = Some(acquire_credentials_handle);
+    t.AcquireCredentialsHandleA = Some(ctx::acquire_credentials_handle);
     t.QueryCredentialsAttributesA = Some(query_credentials_attributes);
-    t.FreeCredentialsHandle = Some(free_credentials_handle);
+    t.FreeCredentialsHandle = Some(ctx::free_credentials_handle);
     t.SaveCredentials = Some(save_credentials);
     t.GetCredentials = Some(get_credentials);
     t.DeleteCredentials = Some(delete_credentials);
     t.InitLsaModeContext = Some(init_lsa_mode_context);
-    t.AcceptLsaModeContext = Some(accept_lsa_mode_context);
-    t.DeleteContext = Some(delete_context);
+    t.AcceptLsaModeContext = Some(ctx::accept_lsa_mode_context);
+    t.DeleteContext = Some(ctx::delete_context);
     t.ApplyControlToken = Some(apply_control_token);
     t.GetUserInfo = Some(get_user_info);
     t.GetExtendedInformation = Some(get_extended_information);
-    t.QueryContextAttributesA = Some(query_context_attributes);
+    t.QueryContextAttributesA = Some(ctx::query_context_attributes);
+    t.QueryMetaData = Some(ctx::query_meta_data);
+    t.ExchangeMetaData = Some(ctx::exchange_meta_data);
     t.SetExtendedInformation = Some(set_extended_information);
     t.SetContextAttributesA = Some(set_context_attributes);
     t.SetCredentialsAttributesA = Some(set_credentials_attributes);
