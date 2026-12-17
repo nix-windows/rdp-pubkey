@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
-# RDP to a Windows machine running rdp-pubkey, logging on with an SSH key: FreeRDP with a fresh
-# token (rdp-pubkey-token, signed through ssh-agent or a security key) as the password. Without
-# NLA (the token is checked at the logon screen, by the rdppk package in LSASS), over TLS.
+# RDP to a Windows machine running rdp-pubkey, logging on with an SSH key in ssh-agent:
 #
-#   rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <key> [<FreeRDP options>...]
+#   rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <public key file> [<FreeRDP options>...]
 #
-# The computer name is the machine's own (NetBIOS) name, which the token is bound to; it is also
-# the subject of the machine's self-signed RDP certificate. FREERDP picks the client (default:
-# xfreerdp).
+# With NLA (the default): FreeRDP's CredSSP authenticates through librdppk_sspi.so (NEGOEX, the
+# key signing through ssh-agent), and the password it delegates is a fresh token. With --no-nla
+# the token alone, checked at the logon screen.
+#
+# The computer name is the machine's own (NetBIOS) name, which the token is bound to. FREERDP
+# picks the client (default: xfreerdp); RDPPK_SSPI the module (default: ../lib next to this).
+# RDPPK_RESTRICTED_ADMIN=1, for administrators, logs the session on from the NLA logon itself
+# (Restricted Admin): no credential is delegated, the token goes unused.
 set -euo pipefail
-dest=${1:?usage: rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <key> [freerdp options...]}
+dest=${1:?usage: rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <key.pub> [freerdp options...]}
 shift
-host= key=
+host= key= nla=1
 while [ $# -gt 0 ]; do
   case $1 in
     -H) host=$2; shift 2 ;;
     -k) key=$2; shift 2 ;;
+    --no-nla) nla=; shift ;;
     *) break ;;
   esac
 done
-[ -n "$host" ] && [ -n "$key" ] || { echo "need -H <computer name> and -k <key>" >&2; exit 2; }
+[ -n "$host" ] && [ -n "$key" ] || { echo "need -H <computer name> and -k <public key file>" >&2; exit 2; }
 user=${dest%@*}
-token=$("$(dirname "$0")/rdp-pubkey-token" -u "$user" -H "$host" -k "$key")
+here=$(dirname "$(readlink -f "$0")")
+token=$("$here/rdp-pubkey-token" -u "$user" -H "$host" -k "$key")
+if [ -n "$nla" ]; then
+  module=${RDPPK_SSPI:-$here/../lib/librdppk_sspi.so}
+  # administrators: Restricted Admin, the session from the NLA logon itself, nothing delegated
+  RDPPK_KEY=$key exec "${FREERDP:-xfreerdp}" /v:"${dest#*@}" /u:"$user" /p:"$token" /sec:nla /sspi-module:"$module" ${RDPPK_RESTRICTED_ADMIN:++restricted-admin} "$@"
+fi
 exec "${FREERDP:-xfreerdp}" /v:"${dest#*@}" /u:"$user" /p:"$token" /sec:tls "$@"

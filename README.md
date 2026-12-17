@@ -66,11 +66,16 @@ session exists:
    per direction; NEGOEX's VERIFY messages check the transcript.
 3. `rdppk-ap` logs the user on (a network logon, through LSA) and its user-mode half protects
    CredSSP's messages (ChaCha20-Poly1305) in the process that accepted.
-4. The credential CredSSP then delegates is, for now, a password: an rdp-pubkey token, which the
-   credential provider and `rdppk-ap` log the session on with, as without NLA.
+4. The session: with Restricted Admin mode (`+restricted-admin`), Windows logs the session on
+   from the NLA-authenticated context itself (event 4624: logon type 10, RestrictedAdminMode
+   yes) and no credential is delegated at all; the password FreeRDP asks for is never used. This
+   is for members of Administrators only (Restricted Admin's rule). For other users the
+   delegated password is an rdp-pubkey token, which the credential provider and `rdppk-ap` log the
+   session on with, as without NLA. (Remote Credential Guard, which would carry a credential of
+   our own, Windows offers only on domain members.)
 
 ```
-RDPPK_KEY=~/.ssh/id_ed25519.pub xfreerdp /v:<host> /u:<user> /p:"$(rdp-pubkey-token ...)" \
+RDPPK_KEY=~/.ssh/id_ed25519.pub xfreerdp /v:<host> /u:<user> /p:unused +restricted-admin \
   /sec:nla /sspi-module:<path>/librdppk_sspi.so
 ```
 

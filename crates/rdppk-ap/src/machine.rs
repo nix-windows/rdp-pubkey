@@ -51,6 +51,24 @@ fn read_file(path: &str) -> Option<Vec<u8>> {
     Some(v)
 }
 
+/// Whether SYSTEM or the Administrators group owns the file
+fn owned_by_admins(path: &str) -> bool {
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION, PSID};
+    let w: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: w is NUL-terminated; owner points into sd, freed below
+    unsafe {
+        if GetNamedSecurityInfoW(w.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &mut owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut sd) != 0 {
+            return false;
+        }
+        let ok = IsWellKnownSid(owner, WinLocalSystemSid) != 0 || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0;
+        windows_sys::Win32::Foundation::LocalFree(sd as _);
+        ok
+    }
+}
+
 pub struct Windows;
 
 impl rdppk::Machine for Windows {
@@ -69,11 +87,16 @@ impl rdppk::Machine for Windows {
         if user.is_empty() || user.contains(['\\', '/', ':', '\0']) || user == "." || user == ".." {
             return None;
         }
-        [
-            format!(r"{DATA_DIR}\authorized_keys\{user}"),
-            format!(r"C:\Users\{user}\.ssh\authorized_keys"),
-        ]
-        .into_iter()
-        .find_map(|p| Some((read_file(&p)?, p)))
+        // ProgramData lets any user create files: ours count only if SYSTEM or the administrators
+        // own them, as whatever configures the machine (WFVM, install.ps1) writes them
+        let ours = format!(r"{DATA_DIR}\authorized_keys\{user}");
+        if let Some(k) = read_file(&ours) {
+            if owned_by_admins(&ours) {
+                return Some((k, ours));
+            }
+            log(format_args!("{ours}: not owned by SYSTEM or Administrators, ignored"));
+        }
+        let theirs = format!(r"C:\Users\{user}\.ssh\authorized_keys");
+        Some((read_file(&theirs)?, theirs))
     }
 }
