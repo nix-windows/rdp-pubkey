@@ -22,7 +22,13 @@ add_library(rdppk-cp SHARED src/cp.cpp src/cp.def)
 target_include_directories(rdppk-cp PRIVATE ${LIBRESSL_INCLUDE})
 target_link_libraries(rdppk-cp PRIVATE secur32 credui shlwapi ole32 advapi32)
 
+# the NEGOEX go/no-go probe and its test
+add_library(rdppk-negoex SHARED src/negoex.c)
+add_executable(rdppk-negotest src/negotest.c)
+target_link_libraries(rdppk-negotest PRIVATE secur32)
+target_link_options(rdppk-negotest PRIVATE -municode)
+
 add_executable(rdppk-lsatest src/lsatest.c)
 target_link_libraries(rdppk-lsatest PRIVATE secur32 advapi32)
 
-install(TARGETS rdppk-ap rdppk-cp rdppk-lsatest RUNTIME DESTINATION bin)
+install(TARGETS rdppk-ap rdppk-cp rdppk-lsatest rdppk-negoex rdppk-negotest RUNTIME DESTINATION bin)
