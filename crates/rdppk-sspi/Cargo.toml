@@ -1,0 +1,19 @@
+[package]
+name = "rdppk-sspi"
+description = "rdp-pubkey's client side for NLA: an SSPI module for FreeRDP (/sspi-module:) that speaks SPNEGO, NEGOEX and the rdppk mechanism, signing with ssh-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "rdppk_sspi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rdppk = { path = "../rdppk" }
+aes = { version = "0.8", default-features = false }
+hmac = { version = "0.12", default-features = false }
+sha1 = { version = "0.10", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+getrandom = { version = "0.2", default-features = false, features = ["std"] }

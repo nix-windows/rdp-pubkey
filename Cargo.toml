@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rdppk", "crates/rdppk-ap", "crates/rdppk-cp", "crates/rdppk-lsatest"]
+members = ["crates/rdppk", "crates/rdppk-ap", "crates/rdppk-cp", "crates/rdppk-lsatest", "crates/rdppk-sspi"]
 
 [workspace.package]
 version = "0.1.0"
