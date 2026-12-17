@@ -23,7 +23,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use windows_sys::Win32::Foundation::NTSTATUS;
 
-pub(crate) use machine::log;
+pub(crate) use machine::{log, trace};
 
 pub(crate) mod status {
     use windows_sys::Win32::Foundation::NTSTATUS;

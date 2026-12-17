@@ -78,15 +78,11 @@ mod tests {
     }
 
     #[test]
-    fn derive_vector() {
-        // RFC 8009 is for the sha2 types; RFC 3962 B gives no DK vectors, so check against the
-        // aes256-cts-hmac-sha1-96 key derivation krb5 computes for key usage 2, Kc (0x99), with the
-        // key from RFC 3962 B ("password", "ATHENA.MIT.EDUraeburn", 1200 iterations)
-        let key: [u8; 32] = hex("55a6ac740ad17b4846941051e1e8b0a7548d93b0ab30a8bc3ff16280382b8c2a")
-            .try_into()
-            .unwrap();
-        // only determinism is checked here; the interop check is against Windows itself
-        assert_eq!(checksum(&key, 23, b"x"), checksum(&key, 23, b"x"));
-        assert_ne!(checksum(&key, 23, b"x"), checksum(&key, 25, b"x"));
+    fn checksum_matches_mit_krb5() {
+        // krb5_c_make_checksum(hmac-sha1-96-aes256) with this key over this data, MIT krb5 1.22
+        let key: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+        let data = b"rdp-pubkey negoex transcript";
+        assert_eq!(checksum(&key, 23, data).to_vec(), hex("b387f974aabdb32effdd9291"));
+        assert_eq!(checksum(&key, 25, data).to_vec(), hex("51ee02e46476979d7b0e3245"));
     }
 }

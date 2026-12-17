@@ -454,6 +454,7 @@ name = "rdppk-sspi"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "ed25519-dalek",
  "getrandom",
  "hmac",
  "rdppk",

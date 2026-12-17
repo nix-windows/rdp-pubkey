@@ -98,7 +98,7 @@ pub unsafe extern "system" fn acquire_credentials_handle(
     cred: *mut usize,
     expiry: *mut i64,
 ) -> NTSTATUS {
-    log(format_args!("negoex: AcquireCredentialsHandle (use {use_:#x})"));
+    crate::trace(format_args!("negoex: AcquireCredentialsHandle (use {use_:#x})"));
     if use_ & SECPKG_CRED_INBOUND == 0 {
         return status::SEC_E_UNSUPPORTED_FUNCTION;
     }
@@ -125,7 +125,7 @@ pub unsafe extern "system" fn query_meta_data(
     data: *mut *mut u8,
     ctx: *mut usize,
 ) -> NTSTATUS {
-    log(format_args!("negoex: QueryMetaData (cred {_cred:#x}, ctx {:#x})", *ctx));
+    crate::trace(format_args!("negoex: QueryMetaData (cred {_cred:#x}, ctx {:#x})", *ctx));
     let b = lsa_alloc(METADATA.len());
     if b.is_null() {
         return status::NO_MEMORY;
@@ -144,7 +144,7 @@ pub unsafe extern "system" fn exchange_meta_data(
     _data: *const u8,
     _ctx: *mut usize,
 ) -> NTSTATUS {
-    log(format_args!("negoex: ExchangeMetaData (cred {_cred:#x}, {_len} bytes)"));
+    crate::trace(format_args!("negoex: ExchangeMetaData (cred {_cred:#x}, {_len} bytes)"));
     status::SUCCESS
 }
 
@@ -296,7 +296,7 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
     mapped: *mut bool,
     data: *mut SecBuffer,
 ) -> NTSTATUS {
-    log(format_args!("negoex: AcceptLsaModeContext (cred {cred:#x}, ctx {ctx:#x})"));
+    crate::trace(format_args!("negoex: AcceptLsaModeContext (cred {cred:#x}, ctx {ctx:#x})"));
     *mapped = false;
     *attrs = 0;
     if !expiry.is_null() {
@@ -360,7 +360,7 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
 }
 
 pub unsafe extern "system" fn delete_context(ctx: usize) -> NTSTATUS {
-    log(format_args!("negoex: DeleteContext {ctx:#x}"));
+    crate::trace(format_args!("negoex: DeleteContext {ctx:#x}"));
     match contexts().remove(&ctx) {
         Some(c) => {
             if !c.token.is_null() {
@@ -374,7 +374,7 @@ pub unsafe extern "system" fn delete_context(ctx: usize) -> NTSTATUS {
 
 /// NEGOEX asks for its key (NEGO_KEYS); CredSSP's sizes are answered here too
 pub unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, buf: *mut c_void) -> NTSTATUS {
-    log(format_args!("negoex: QueryContextAttributes (ctx {ctx:#x}, attr {attr})"));
+    crate::trace(format_args!("negoex: QueryContextAttributes (ctx {ctx:#x}, attr {attr})"));
     match attr {
         SECPKG_ATTR_NEGO_KEYS => {
             let map = contexts();
@@ -408,7 +408,7 @@ pub unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, bu
             status::SUCCESS
         }
         _ => {
-            log(format_args!("negoex: QueryContextAttributes attr {attr} unsupported"));
+            crate::trace(format_args!("negoex: QueryContextAttributes attr {attr} unsupported"));
             status::SEC_E_UNSUPPORTED_FUNCTION
         }
     }

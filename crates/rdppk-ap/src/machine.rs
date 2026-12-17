@@ -23,6 +23,15 @@ pub fn log(args: fmt::Arguments) {
     }
 }
 
+/// a trace line, only while `DATA_DIR\debug` exists (checked once per process): every call LSA
+/// and CredSSP make into the security-context side, for debugging interop
+pub fn trace(args: fmt::Arguments) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::path::Path::new(&format!(r"{DATA_DIR}\debug")).exists()) {
+        log(args);
+    }
+}
+
 /// the NetBIOS computer name
 pub fn computer_name() -> Option<String> {
     let mut buf = [0u16; 64];

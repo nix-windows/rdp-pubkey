@@ -63,7 +63,7 @@ unsafe extern "system" fn instance_init(
 }
 
 unsafe extern "system" fn init_user_mode_context(ctx: usize, packed: *const SecBuffer) -> NTSTATUS {
-    crate::log(format_args!("negoex: InitUserModeContext ctx {ctx:#x}"));
+    crate::trace(format_args!("negoex: InitUserModeContext ctx {ctx:#x}"));
     let Some(p) = packed.as_ref() else { return SEC_E_INVALID_TOKEN };
     let len = p.cbBuffer as usize;
     if p.pvBuffer.is_null() || len < PACKED_LEN || (len - PACKED_LEN) % 2 != 0 || len > PACKED_LEN + 1024 {
@@ -107,7 +107,7 @@ unsafe fn bytes<'a>(b: &SecBuffer) -> &'a mut [u8] {
 }
 
 unsafe extern "system" fn seal_message(ctx: usize, _qop: u32, msgs: *const SecBufferDesc, seq: u32) -> NTSTATUS {
-    crate::log(format_args!("negoex: SealMessage ctx {ctx:#x} seq {seq} buffers {:?}", buffers(msgs).iter().map(|b| (b.BufferType, b.cbBuffer)).collect::<Vec<_>>()));
+    crate::trace(format_args!("negoex: SealMessage ctx {ctx:#x} seq {seq} buffers {:?}", buffers(msgs).iter().map(|b| (b.BufferType, b.cbBuffer)).collect::<Vec<_>>()));
     let mut map = contexts();
     let Some(c) = map.get_mut(&ctx) else { return SEC_E_INVALID_HANDLE };
     let seq = c.sent;
@@ -129,7 +129,7 @@ unsafe extern "system" fn seal_message(ctx: usize, _qop: u32, msgs: *const SecBu
 }
 
 unsafe extern "system" fn unseal_message(ctx: usize, msgs: *const SecBufferDesc, seq: u32, qop: *mut u32) -> NTSTATUS {
-    crate::log(format_args!("negoex: UnsealMessage ctx {ctx:#x} seq {seq} buffers {:?}", buffers(msgs).iter().map(|b| (b.BufferType, b.cbBuffer)).collect::<Vec<_>>()));
+    crate::trace(format_args!("negoex: UnsealMessage ctx {ctx:#x} seq {seq} buffers {:?}", buffers(msgs).iter().map(|b| (b.BufferType, b.cbBuffer)).collect::<Vec<_>>()));
     if !qop.is_null() {
         *qop = 0;
     }
@@ -146,10 +146,10 @@ unsafe extern "system" fn unseal_message(ctx: usize, msgs: *const SecBufferDesc,
         }
         let (tag, data) = s.split_at_mut(TRAILER);
         if open(&c.c2s, C2S, seq, data, tag).is_err() {
-            crate::log(format_args!("negoex: UnsealMessage: altered (our seq {seq})"));
+            crate::trace(format_args!("negoex: UnsealMessage: altered (our seq {seq})"));
             return SEC_E_MESSAGE_ALTERED;
         }
-        crate::log(format_args!("negoex: UnsealMessage: {} bytes (our seq {seq})", data.len()));
+        crate::trace(format_args!("negoex: UnsealMessage: {} bytes (our seq {seq})", data.len()));
         let (p, n) = (data.as_mut_ptr(), data.len());
         if let Some(d) = bufs.iter_mut().find(|b| kind(b) == SECBUFFER_DATA) {
             d.pvBuffer = p as *mut c_void;
@@ -167,18 +167,18 @@ unsafe extern "system" fn unseal_message(ctx: usize, msgs: *const SecBufferDesc,
 }
 
 unsafe extern "system" fn make_signature(_ctx: usize, _qop: u32, _msgs: *const SecBufferDesc, _seq: u32) -> NTSTATUS {
-    crate::log(format_args!("negoex: MakeSignature"));
+    crate::trace(format_args!("negoex: MakeSignature"));
     status::SEC_E_UNSUPPORTED_FUNCTION
 }
 
 unsafe extern "system" fn verify_signature(_ctx: usize, _msgs: *const SecBufferDesc, _seq: u32, _qop: *mut u32) -> NTSTATUS {
-    crate::log(format_args!("negoex: VerifySignature"));
+    crate::trace(format_args!("negoex: VerifySignature"));
     status::SEC_E_UNSUPPORTED_FUNCTION
 }
 
 /// the user's token; the caller gets its own handle
 unsafe extern "system" fn get_context_token(ctx: usize, token: *mut HANDLE) -> NTSTATUS {
-    crate::log(format_args!("negoex: GetContextToken ctx {ctx:#x}"));
+    crate::trace(format_args!("negoex: GetContextToken ctx {ctx:#x}"));
     let map = contexts();
     let Some(c) = map.get(&ctx) else { return SEC_E_INVALID_HANDLE };
     let me = GetCurrentProcess();
@@ -189,7 +189,7 @@ unsafe extern "system" fn get_context_token(ctx: usize, token: *mut HANDLE) -> N
 }
 
 unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, buf: *mut c_void) -> NTSTATUS {
-    crate::log(format_args!("negoex: user-mode QueryContextAttributes ctx {ctx:#x} attr {attr}"));
+    crate::trace(format_args!("negoex: user-mode QueryContextAttributes ctx {ctx:#x} attr {attr}"));
     if !contexts().contains_key(&ctx) {
         return SEC_E_INVALID_HANDLE;
     }
@@ -255,7 +255,7 @@ unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, buf: *
 }
 
 unsafe extern "system" fn delete_user_mode_context(ctx: usize) -> NTSTATUS {
-    crate::log(format_args!("negoex: DeleteUserModeContext ctx {ctx:#x}"));
+    crate::trace(format_args!("negoex: DeleteUserModeContext ctx {ctx:#x}"));
     match contexts().remove(&ctx) {
         Some(mut c) => {
             c.c2s.fill(0);

@@ -50,13 +50,33 @@ COM glue in `crates/rdppk-ap` and `crates/rdppk-cp`.
 - The session has no network credentials (no password, no Kerberos tickets), as with SSH's S4U
   logons.
 
-## Planned: with NLA
+## With NLA
 
-The `rdppk` package is an SSP/AP so the same check can serve CredSSP, with NLA on: CredSSP's
-authentication step would have to negotiate our package (through SPNEGO/NEGOEX), and its
-delegated credential (`TSRemoteGuardCreds`, a package name plus an opaque buffer) carry our logon.
-Both are undocumented for third-party packages; FreeRDP implements neither for anything but
-Kerberos/NTLM. See the notes in the commit history.
+With Network Level Authentication on, the SSH key authenticates inside CredSSP, before any
+session exists:
+
+1. FreeRDP loads `librdppk_sspi.so` (`crates/rdppk-sspi`) as its SSPI module
+   (`/sspi-module:`). For CredSSP's "Negotiate" it speaks SPNEGO offering NEGOEX only, with
+   the `rdppk` mechanism.
+2. Windows' Negotiate hands that to `rdppk-ap` in LSASS (a NEGOEX mechanism: an auth scheme
+   GUID, `QueryMetaData`/`ExchangeMetaData`, `AcceptLsaModeContext`, `NEGO_KEYS`). The
+   exchange (`rdppk::negoex`): a hello with the user and an X25519 key, a challenge with the
+   server's, and a proof, an SSHSIG by the user's key (through ssh-agent) over both and the
+   computer name, checked against `authorized_keys`. Both sides derive NEGOEX's key and a key
+   per direction; NEGOEX's VERIFY messages check the transcript.
+3. `rdppk-ap` logs the user on (a network logon, through LSA) and its user-mode half protects
+   CredSSP's messages (ChaCha20-Poly1305) in the process that accepted.
+4. The credential CredSSP then delegates is, for now, a password: an rdp-pubkey token, which the
+   credential provider and `rdppk-ap` log the session on with, as without NLA.
+
+```
+RDPPK_KEY=~/.ssh/id_ed25519.pub xfreerdp /v:<host> /u:<user> /p:"$(rdp-pubkey-token ...)" \
+  /sec:nla /sspi-module:<path>/librdppk_sspi.so
+```
+
+`RDPPK_KEY` picks the agent's key (default: its first non-RSA key); `RDPPK_DEBUG=1` traces the
+client. On the server, an empty file `C:\ProgramData\rdp-pubkey\debug` makes `rdppk-ap` trace
+every security-context call to its log.
 
 ## Building
 
