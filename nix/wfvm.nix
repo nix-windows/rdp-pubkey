@@ -13,6 +13,8 @@
 # - `rdppk-ap.dll` as a security package, by its store path. `Security Packages` is declared
 #   whole: on Windows Server 2025 it is empty by default; a machine with packages of its own lists
 #   them in `extraSecurityPackages`;
+# - Restricted Admin allowed (`DisableRestrictedAdmin` = 0; `restrictedAdmin = false` leaves it
+#   alone): an administrator's session is then logged on from the NLA logon itself;
 # - the credential provider and its filter (`rdppk-cp.dll`), for the token in the delegated
 #   password;
 # - RDP with Network Level Authentication required, our SSPI path (`nla = false` turns it off,
@@ -23,6 +25,7 @@
   rdp-pubkey,
   users ? { },
   nla ? true,
+  restrictedAdmin ? true,
   extraSecurityPackages ? [ ],
 }:
 let
@@ -42,6 +45,9 @@ in
   registry = {
     "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" = {
       RunAsPPL = 0;
+    }
+    // (if restrictedAdmin then { DisableRestrictedAdmin = 0; } else { })
+    // {
       "Security Packages" = extraSecurityPackages ++ [ "${bin}\\rdppk-ap.dll" ];
     };
     "${auth}\\Credential Providers\\${provider}"."(default)" = "rdp-pubkey";
