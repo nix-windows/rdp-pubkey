@@ -53,17 +53,19 @@ unsafe extern "system" fn shutdown() -> NTSTATUS {
 }
 
 // windows-sys types SpGetInfoFn with SecPkgInfoA; LSA calls it with the W structure
+pub const CAPABILITIES: u32 = SECPKG_FLAG_LOGON
+    | SECPKG_FLAG_NEGOTIABLE2
+    | SECPKG_FLAG_CONNECTION
+    | SECPKG_FLAG_INTEGRITY
+    | SECPKG_FLAG_PRIVACY
+    | SECPKG_FLAG_MUTUAL_AUTH
+    | SECPKG_FLAG_ACCEPT_WIN32_NAME;
+
 unsafe extern "system" fn get_info(info: *mut SecPkgInfoA) -> NTSTATUS {
     let info = info as *mut SecPkgInfoW;
     // a NEGOEX mechanism (Negotiate offers it inside NEGOEX only) that protects messages, as
     // CredSSP needs
-    (*info).fCapabilities = SECPKG_FLAG_LOGON
-        | SECPKG_FLAG_NEGOTIABLE2
-        | SECPKG_FLAG_CONNECTION
-        | SECPKG_FLAG_INTEGRITY
-        | SECPKG_FLAG_PRIVACY
-        | SECPKG_FLAG_MUTUAL_AUTH
-        | SECPKG_FLAG_ACCEPT_WIN32_NAME;
+    (*info).fCapabilities = CAPABILITIES;
     (*info).wVersion = 1;
     (*info).wRPCID = SECPKG_ID_NONE as u16;
     (*info).cbMaxToken = 4096;
@@ -86,15 +88,19 @@ unsafe extern "system" fn accept_credentials(
 const NO: NTSTATUS = status::SEC_E_UNSUPPORTED_FUNCTION;
 
 unsafe extern "system" fn query_credentials_attributes(_cred: usize, _attr: u32, _buf: *mut c_void) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported query_credentials_attributes"));
     NO
 }
 unsafe extern "system" fn save_credentials(_cred: usize, _creds: *const SecBuffer) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported save_credentials"));
     NO
 }
 unsafe extern "system" fn get_credentials(_cred: usize, _creds: *mut SecBuffer) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported get_credentials"));
     NO
 }
 unsafe extern "system" fn delete_credentials(_cred: usize, _key: *const SecBuffer) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported delete_credentials"));
     NO
 }
 #[allow(clippy::too_many_arguments)]
@@ -112,12 +118,15 @@ unsafe extern "system" fn init_lsa_mode_context(
     _mapped: *mut bool,
     _data: *mut SecBuffer,
 ) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported init_lsa_mode_context"));
     NO
 }
 unsafe extern "system" fn apply_control_token(_ctx: usize, _token: *const SecBufferDesc) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported apply_control_token"));
     NO
 }
 unsafe extern "system" fn get_user_info(_logon_id: *const LUID, _flags: u32, _data: *mut *mut SECURITY_USER_DATA) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported get_user_info"));
     NO
 }
 /// our NEGOEX auth scheme, {5d6e3f0a-8b1c-4e7a-9f2d-0c1b2a3d4e5f}, as its bytes
@@ -146,6 +155,7 @@ unsafe extern "system" fn set_extended_information(
     _class: SECPKG_EXTENDED_INFORMATION_CLASS,
     _info: *const SECPKG_EXTENDED_INFORMATION,
 ) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported set_extended_information"));
     NO
 }
 /// Negotiate tells us things (a context deleted, 33); nothing to do
@@ -153,6 +163,7 @@ unsafe extern "system" fn set_context_attributes(_ctx: usize, _attr: u32, _buf: 
     status::SUCCESS
 }
 unsafe extern "system" fn set_credentials_attributes(_cred: usize, _attr: u32, _buf: *const c_void, _size: u32) -> NTSTATUS {
+    crate::log(format_args!("negoex: unsupported set_credentials_attributes"));
     NO
 }
 

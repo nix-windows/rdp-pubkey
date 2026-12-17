@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::mem::{size_of, zeroed};
+use std::mem::zeroed;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -46,7 +46,8 @@ const SEC_E_BUFFER_TOO_SMALL: NTSTATUS = 0x8009_0321u32 as i32;
 const ETYPE_AES256: u32 = 18;
 
 /// The format of the context handed to the caller's process (SpInitUserModeContext):
-/// version 1, the client-to-server and server-to-client keys, the token handle there (u64 LE)
+/// version 1, the client-to-server and server-to-client keys, the token handle there (u64 LE),
+/// then the user as COMPUTER\\user in UTF-16LE. PACKED_LEN is the fixed part
 pub const PACKED_LEN: usize = 1 + 32 + 32 + 8;
 
 struct Ctx {
@@ -249,7 +250,12 @@ unsafe fn network_token(user: &str) -> Result<HANDLE, NTSTATUS> {
 
 /// The context handed to the caller's process: the protection keys, and the token duplicated
 /// into it
-unsafe fn packed_context(keys: &Keys, token: HANDLE, data: *mut SecBuffer) -> NTSTATUS {
+unsafe fn packed_context(keys: &Keys, token: HANDLE, user: &str, data: *mut SecBuffer) -> NTSTATUS {
+    let name: Vec<u8> = format!("{}\\{user}", computer_name().unwrap_or_default())
+        .encode_utf16()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
+    let len = PACKED_LEN + name.len();
     let Some(dup) = lsa().and_then(|l| l.DuplicateHandle) else {
         return status::INTERNAL_ERROR;
     };
@@ -258,19 +264,20 @@ unsafe fn packed_context(keys: &Keys, token: HANDLE, data: *mut SecBuffer) -> NT
     if st != 0 {
         return st;
     }
-    let b = lsa_alloc(PACKED_LEN);
+    let b = lsa_alloc(len);
     if b.is_null() {
         return status::NO_MEMORY;
     }
-    let mut p = Vec::with_capacity(PACKED_LEN);
+    let mut p = Vec::with_capacity(len);
     p.push(1u8);
     p.extend_from_slice(&keys.client_to_server);
     p.extend_from_slice(&keys.server_to_client);
     p.extend_from_slice(&(theirs as u64).to_le_bytes());
-    ptr::copy_nonoverlapping(p.as_ptr(), b, PACKED_LEN);
+    p.extend_from_slice(&name);
+    ptr::copy_nonoverlapping(p.as_ptr(), b, len);
     p.iter_mut().for_each(|x| *x = 0);
     (*data).BufferType = SECBUFFER_TOKEN;
-    (*data).cbBuffer = PACKED_LEN as u32;
+    (*data).cbBuffer = len as u32;
     (*data).pvBuffer = b as *mut c_void;
     status::SUCCESS
 }
@@ -336,7 +343,7 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
         };
         c.token = token;
         log(format_args!("negoex: {user}: accepted, key on line {}", key_line + 1));
-        let st = packed_context(keys, token, data);
+        let st = packed_context(keys, token, user, data);
         if st != 0 {
             return st;
         }
@@ -400,7 +407,10 @@ pub unsafe extern "system" fn query_context_attributes(ctx: usize, attr: u32, bu
             *s = sizes();
             status::SUCCESS
         }
-        _ => status::SEC_E_UNSUPPORTED_FUNCTION,
+        _ => {
+            log(format_args!("negoex: QueryContextAttributes attr {attr} unsupported"));
+            status::SEC_E_UNSUPPORTED_FUNCTION
+        }
     }
 }
 
@@ -413,4 +423,4 @@ pub fn sizes() -> SecPkgContext_Sizes {
     }
 }
 
-pub const _ASSERT_PACKED: () = assert!(PACKED_LEN == 1 + 32 + 32 + size_of::<u64>());
+

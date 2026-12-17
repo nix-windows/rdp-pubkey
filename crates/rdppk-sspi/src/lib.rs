@@ -112,7 +112,9 @@ struct Cred {
 
 enum Ctx {
     Pending(Box<Conversation>),
-    Done(Keys),
+    // the keys, and our own counts of messages each way (the caller's sequence numbers need not
+    // agree with the other side's)
+    Done(Keys, u32, u32),
 }
 
 static CTXS: LazyLock<Mutex<std::collections::HashMap<usize, Ctx>>> = LazyLock::new(Default::default);
@@ -299,7 +301,7 @@ unsafe extern "C" fn initialize_security_context(
     log(&format!("token out: {} bytes, done: {done}", out.len()));
     if done {
         let keys = conv.keys.clone().expect("keys when done");
-        map.insert(id, Ctx::Done(keys));
+        map.insert(id, Ctx::Done(keys, 0, 0));
         SEC_E_OK
     } else {
         SEC_I_CONTINUE_NEEDED
@@ -325,18 +327,25 @@ unsafe extern "C" fn query_context_attributes(_ctx: *mut SecHandle, attr: u32, b
     SEC_E_OK
 }
 
-fn keys_of(ctx: *mut SecHandle) -> Option<Keys> {
+/// the keys and the next sequence number one way (sending, or receiving), counted
+fn keys_of(ctx: *mut SecHandle, sending: bool) -> Option<(Keys, u32)> {
     // SAFETY: a handle pointer from the caller
     let c = unsafe { ctx.as_ref() }.filter(|c| c.upper == CTX_MAGIC)?;
-    match CTXS.lock().unwrap_or_else(|e| e.into_inner()).get(&c.lower)? {
-        Ctx::Done(k) => Some(k.clone()),
+    match CTXS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&c.lower)? {
+        Ctx::Done(k, sent, received) => {
+            let n = if sending { sent } else { received };
+            let seq = *n;
+            *n += 1;
+            Some((k.clone(), seq))
+        }
         Ctx::Pending(_) => None,
     }
 }
 
 /// the initiator seals with the client-to-server key (direction 0)
 unsafe extern "C" fn encrypt_message(ctx: *mut SecHandle, _qop: u32, msg: *mut SecBufferDesc, seq: u32) -> Status {
-    let Some(k) = keys_of(ctx) else { return SEC_E_INVALID_HANDLE };
+    log(&format!("EncryptMessage seq {seq} buffers {:?}", buffers(msg).iter().map(|b| (b.kind, b.cb)).collect::<Vec<_>>()));
+    let Some((k, seq)) = keys_of(ctx, true) else { return SEC_E_INVALID_HANDLE };
     let bufs = buffers(msg);
     let Some(di) = bufs.iter().position(|b| kind(b) == SECBUFFER_DATA) else { return SEC_E_INVALID_TOKEN };
     let Some(ti) = bufs.iter().position(|b| kind(b) == SECBUFFER_TOKEN) else { return SEC_E_INVALID_TOKEN };
@@ -350,10 +359,11 @@ unsafe extern "C" fn encrypt_message(ctx: *mut SecHandle, _qop: u32, msg: *mut S
 }
 
 unsafe extern "C" fn decrypt_message(ctx: *mut SecHandle, msg: *mut SecBufferDesc, seq: u32, qop: *mut u32) -> Status {
+    log(&format!("DecryptMessage seq {seq} buffers {:?}", buffers(msg).iter().map(|b| (b.kind, b.cb)).collect::<Vec<_>>()));
     if !qop.is_null() {
         *qop = 0;
     }
-    let Some(k) = keys_of(ctx) else { return SEC_E_INVALID_HANDLE };
+    let Some((k, seq)) = keys_of(ctx, false) else { return SEC_E_INVALID_HANDLE };
     let bufs = buffers(msg);
     let Some(di) = bufs.iter().position(|b| kind(b) == SECBUFFER_DATA) else { return SEC_E_INVALID_TOKEN };
     let Some(ti) = bufs.iter().position(|b| kind(b) == SECBUFFER_TOKEN) else { return SEC_E_INVALID_TOKEN };
