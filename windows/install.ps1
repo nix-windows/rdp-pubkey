@@ -19,11 +19,11 @@ if ($ppl) {
   Set-ItemProperty $lsa -Name RunAsPPL -Value 0 -Type DWord
 }
 
-# LSASS loads subauthentication packages by DLL name, from System32. A new version of an
-# already-loaded DLL needs a reboot
-Copy-Item "$Bin\rdppk-subauth.dll" "$env:SystemRoot\System32\rdppk-subauth.dll" -Force -ErrorAction Continue
-New-Item "$lsa\MSV1_0" -Force | Out-Null
-Set-ItemProperty "$lsa\MSV1_0" -Name Auth101 -Value 'rdppk-subauth'
+# the security package: LSASS loads the ones listed in Security Packages, by DLL name from
+# System32, at boot. A new version of an already-loaded DLL needs a reboot
+Copy-Item "$Bin\rdppk-ap.dll" "$env:SystemRoot\System32\rdppk-ap.dll" -Force -ErrorAction Continue
+$pkgs = @((Get-ItemProperty $lsa).'Security Packages' | Where-Object { $_ -and $_ -ne 'rdppk-ap' })
+Set-ItemProperty $lsa -Name 'Security Packages' -Type MultiString -Value ($pkgs + 'rdppk-ap')
 
 # the data directory: administrators and SYSTEM only (ProgramData lets Users create files)
 $data = "$env:ProgramData\rdp-pubkey"

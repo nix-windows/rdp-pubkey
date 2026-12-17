@@ -1,3 +1,0 @@
-LIBRARY rdppk-subauth
-EXPORTS
-  Msv1_0SubAuthenticationRoutine

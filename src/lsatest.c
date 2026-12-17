@@ -1,5 +1,5 @@
 /* rdppk-lsatest <user> <token> [<logon type> [rel]]: submits an rdp-pubkey logon to MSV1_0 as
- * MSV1_0_SUBAUTH_LOGON, the way the credential provider has Winlogon do, and prints the result
+ * our package (rdppk-ap), the way the credential provider has Winlogon do, and prints the result
  * and the token's user and groups. Run as SYSTEM (LsaRegisterLogonProcess needs SeTcbPrivilege).
  * Logon type: 2 interactive, 3 network, 10 remote interactive (the default). "rel" packs the
  * strings as offsets from the buffer's start, as a credential provider's serialization does. */
@@ -35,13 +35,12 @@ int main(int argc, char **argv) {
   NTSTATUS st = LsaRegisterLogonProcess(&proc, &lsa, &mode);
   if (st) return printf("LsaRegisterLogonProcess: 0x%08lx\n", st), 1;
   ULONG pkg;
-  LSA_STRING pname = {(USHORT)strlen(MSV1_0_PACKAGE_NAME), (USHORT)(strlen(MSV1_0_PACKAGE_NAME) + 1),
-                      MSV1_0_PACKAGE_NAME};
+  LSA_STRING pname = {sizeof RDPPK_PACKAGE_NAME - 1, sizeof RDPPK_PACKAGE_NAME, RDPPK_PACKAGE_NAME};
   st = LsaLookupAuthenticationPackage(lsa, &pname, &pkg);
   if (st) return printf("LsaLookupAuthenticationPackage: 0x%08lx\n", st), 1;
 
   ULONG len;
-  void *buf = rdppk_pack_subauth(domain, user, argv[2], strlen(argv[2]), rel, &len, malloc);
+  void *buf = rdppk_pack(user, argv[2], strlen(argv[2]), rel, &len, malloc);
 
   TOKEN_SOURCE src = {"rdppk", {0, 0}};
   AllocateLocallyUniqueId(&src.SourceIdentifier);

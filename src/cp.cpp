@@ -2,7 +2,7 @@
 // client sent (with Network Level Authentication off, LogonUI gets them as a serialized
 // KERB_INTERACTIVE_UNLOCK_LOGON) and, when the password is an rdp-pubkey token, sends them to
 // our credential provider instead of the password one. That provider logs on automatically,
-// handing Winlogon an MSV1_0_SUBAUTH_LOGON for rdppk-subauth.dll to check in LSASS. Nothing is
+// handing Winlogon a logon for our authentication package (rdppk-ap.dll) to check in LSASS. Nothing is
 // verified here: LogonUI is not where the decision belongs.
 #define WIN32_NO_STATUS
 #include <windows.h>
@@ -166,20 +166,15 @@ class Credential : public ICredentialProviderCredential {
     *icon = CPSI_NONE;
     HANDLE lsa;
     if (LsaConnectUntrusted(&lsa)) return E_FAIL;
-    LSA_STRING name = {(USHORT)strlen(MSV1_0_PACKAGE_NAME),
-                       (USHORT)(strlen(MSV1_0_PACKAGE_NAME) + 1),
-                       const_cast<char *>(MSV1_0_PACKAGE_NAME)};
+    LSA_STRING name = {sizeof RDPPK_PACKAGE_NAME - 1, sizeof RDPPK_PACKAGE_NAME,
+                       const_cast<char *>(RDPPK_PACKAGE_NAME)};
     ULONG pkg;
     NTSTATUS st = LsaLookupAuthenticationPackage(lsa, &name, &pkg);
     LsaDeregisterLogonProcess(lsa);
     if (st) return HRESULT_FROM_NT(st);
-    // the user's own machine: local accounts only
-    wchar_t domain[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD dl = MAX_COMPUTERNAME_LENGTH + 1;
-    GetComputerNameW(domain, &dl);
     ULONG len;
-    void *buf = rdppk_pack_subauth(domain, rc_.user, rc_.token, rc_.token_len, 1, &len,
-                                   [](size_t n) { return CoTaskMemAlloc(n); });
+    void *buf = rdppk_pack(rc_.user, rc_.token, rc_.token_len, 1, &len,
+                            [](size_t n) { return CoTaskMemAlloc(n); });
     if (!buf) return E_OUTOFMEMORY;
     cs->ulAuthenticationPackage = pkg;
     cs->clsidCredentialProvider = CLSID_Provider;

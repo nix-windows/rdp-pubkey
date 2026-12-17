@@ -1,4 +1,4 @@
-# rdp-pubkey's Windows side: the MSV1_0 subauthentication DLL LSASS loads, the credential
+# rdp-pubkey's Windows side: the security package LSASS loads, the credential
 # provider LogonUI loads, and a test program. Built as an out-of-tree repkgs package:
 #   nix-build <repkgs> -A rdp-pubkey --arg packages '{ rdp-pubkey = <this directory>; }'
 {

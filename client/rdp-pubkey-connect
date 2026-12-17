@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# RDP to a Windows machine running rdp-pubkey, logging on with an SSH key: an SSH tunnel to its
-# RDP port, then FreeRDP with a fresh token (rdp-pubkey-token) as the password. No NLA (the
-# token is checked at the logon screen), TLS from the tunnel's end.
+# RDP to a Windows machine running rdp-pubkey, logging on with an SSH key: FreeRDP with a fresh
+# token (rdp-pubkey-token, signed through ssh-agent or a security key) as the password. Without
+# NLA (the token is checked at the logon screen, by the rdppk package in LSASS), over TLS.
 #
-#   rdp-pubkey-connect <user>@<host> -k <key> [<FreeRDP options>...]
+#   rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <key> [<FreeRDP options>...]
 #
-# FREERDP picks the client (default: xfreerdp). The tunnel uses local port 13389.
+# The computer name is the machine's own (NetBIOS) name, which the token is bound to; it is also
+# the subject of the machine's self-signed RDP certificate. FREERDP picks the client (default:
+# xfreerdp).
 set -euo pipefail
-dest=${1:?usage: rdp-pubkey-connect <user>@<host> -k <key> [freerdp options...]}
+dest=${1:?usage: rdp-pubkey-connect <user>@<host>[:<port>] -H <computer name> -k <key> [freerdp options...]}
 shift
-[ "${1:-}" = -k ] || { echo "need -k <key>" >&2; exit 2; }
-key=$2
-shift 2
+host= key=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -H) host=$2; shift 2 ;;
+    -k) key=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ -n "$host" ] && [ -n "$key" ] || { echo "need -H <computer name> and -k <key>" >&2; exit 2; }
 user=${dest%@*}
-here=$(dirname "$0")
-ssh_opts=(${RDPPK_SSH_OPTS:-})
-
-ssh "${ssh_opts[@]}" -f -N -o ExitOnForwardFailure=yes -L 13389:127.0.0.1:3389 "$dest"
-trap 'pkill -f "13389:127.0.0.1:3389 $dest" || true' EXIT
-# the token names the machine as Windows knows it
-host=$(ssh "${ssh_opts[@]}" "$dest" hostname | tr -d '\r')
-token=$("$here/rdp-pubkey-token" -u "$user" -H "$host" -k "$key")
-"${FREERDP:-xfreerdp}" /v:127.0.0.1:13389 /u:"$user" /p:"$token" /sec:tls /cert:ignore "$@"
+token=$("$(dirname "$0")/rdp-pubkey-token" -u "$user" -H "$host" -k "$key")
+exec "${FREERDP:-xfreerdp}" /v:"${dest#*@}" /u:"$user" /p:"$token" /sec:tls "$@"

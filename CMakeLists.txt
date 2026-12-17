@@ -15,8 +15,8 @@ add_library(sshsig STATIC src/sshsig.c)
 target_include_directories(sshsig PUBLIC ${LIBRESSL_INCLUDE})
 target_link_libraries(sshsig PUBLIC ${LIBRESSL_CRYPTO} bcrypt ws2_32)
 
-add_library(rdppk-subauth SHARED src/subauth.c src/subauth.def)
-target_link_libraries(rdppk-subauth PRIVATE sshsig)
+add_library(rdppk-ap SHARED src/ap.c src/check.c)
+target_link_libraries(rdppk-ap PRIVATE sshsig netapi32 advapi32)
 
 add_library(rdppk-cp SHARED src/cp.cpp src/cp.def)
 target_include_directories(rdppk-cp PRIVATE ${LIBRESSL_INCLUDE})
@@ -25,4 +25,4 @@ target_link_libraries(rdppk-cp PRIVATE secur32 credui shlwapi ole32 advapi32)
 add_executable(rdppk-lsatest src/lsatest.c)
 target_link_libraries(rdppk-lsatest PRIVATE secur32 advapi32)
 
-install(TARGETS rdppk-subauth rdppk-cp rdppk-lsatest RUNTIME DESTINATION bin)
+install(TARGETS rdppk-ap rdppk-cp rdppk-lsatest RUNTIME DESTINATION bin)
