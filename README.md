@@ -1,5 +1,12 @@
 # rdp-pubkey
 
+> [!WARNING]
+>
+> This is totally vibe-coded, security-critical software, so **obviously** you should not use this for anything remotely important!
+>
+> @Ericson2314 is using it for throw-away windows VMs because there is nothing important on those machines anyways.
+> It is also fun to see just how reproducibly customizable Windows is, once you have Nix involved.
+
 RDP logon to Windows with an SSH public key: the key in your `authorized_keys`, used through
 ssh-agent or a security key, with no Windows password. **A prototype.**
 
