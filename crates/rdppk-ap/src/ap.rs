@@ -347,16 +347,14 @@ pub unsafe extern "system" fn SpLsaModeInitialize(
 // on through LSA like any other logon (names, audit, the token), by LsaLogonUser to this very
 // package with a one-time ticket only this process knows ----
 
-/// the token's prefix for a ticket
-pub const TICKET_PREFIX: &[u8] = b"rdppk-ticket:";
+use rdppk::logon::TICKET_PREFIX;
 
 /// tickets issued, not yet used: the ticket (hex) and the user, with when it was issued
 static TICKETS: std::sync::Mutex<Vec<(Vec<u8>, String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
 /// A ticket for `user`, good once, for a minute
 pub fn issue_ticket(user: &str, random: &[u8; 32]) -> Vec<u8> {
-    let mut t = TICKET_PREFIX.to_vec();
-    t.extend(random.iter().flat_map(|b| format!("{b:02x}").into_bytes()));
+    let t = rdppk::logon::ticket(random);
     let mut v = TICKETS.lock().unwrap_or_else(|e| e.into_inner());
     v.retain(|(_, _, at)| at.elapsed().as_secs() < 60);
     v.push((t.clone(), user.to_owned(), std::time::Instant::now()));

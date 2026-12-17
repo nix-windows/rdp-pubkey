@@ -17,6 +17,17 @@ const _: () = assert!(usize::BITS == 64, "the logon buffer's layout is the 64-bi
 
 pub const PACKAGE_NAME: &str = "rdppk";
 pub const LOGON_TOKEN: u32 = 1;
+
+/// A one-time ticket, the token of a logon `rdppk-ap` itself vouches for: one made in LSASS for a
+/// NEGOEX-authenticated user, or from the NEGOEX keys (`negoex::Keys::logon`) for the credential
+/// CredSSP delegates
+pub const TICKET_PREFIX: &[u8] = b"rdppk-ticket:";
+
+pub fn ticket(secret: &[u8; 32]) -> Vec<u8> {
+    let mut t = TICKET_PREFIX.to_vec();
+    t.extend(secret.iter().flat_map(|b| format!("{b:02x}").into_bytes()));
+    t
+}
 /// sizeof(RDPPK_LOGON)
 pub const HEADER: usize = 40;
 const USER_LEN: usize = 8;

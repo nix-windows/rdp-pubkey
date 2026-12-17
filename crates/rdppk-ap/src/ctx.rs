@@ -343,6 +343,8 @@ pub unsafe extern "system" fn accept_lsa_mode_context(
         };
         c.token = token;
         log(format_args!("negoex: {user}: accepted, key on line {}", key_line + 1));
+        // the credential CredSSP will delegate (TSRemoteGuardCreds): good once, for this user
+        issue_ticket(user, &keys.logon);
         let st = packed_context(keys, token, user, data);
         if st != 0 {
             return st;

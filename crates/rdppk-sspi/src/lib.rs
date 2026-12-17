@@ -35,6 +35,9 @@ const SEC_E_BUFFER_TOO_SMALL: Status = 0x8009_0321u32 as i32;
 const SECBUFFER_DATA: u32 = 1;
 const SECBUFFER_TOKEN: u32 = 2;
 const SECPKG_ATTR_SIZES: u32 = 0;
+/// winpr's SECPKG_ATTR_WINPR_REMOTE_GUARD_CREDENTIAL (the nix-windows FreeRDP fork): the logon
+/// credential CredSSP delegates as TSRemoteGuardCreds, a package name and its buffer
+const SECPKG_ATTR_REMOTE_GUARD_CREDENTIAL: u32 = 1202;
 const ISC_REQ_ALLOCATE_MEMORY: u32 = 0x100;
 const ISC_RET_ALLOCATED_MEMORY: u32 = 0x100;
 const ISC_RET_MUTUAL_AUTH: u32 = 0x2;
@@ -77,6 +80,15 @@ struct SecPkgContextSizes {
     block_size: u32,
     security_trailer: u32,
 }
+/// what SECPKG_ATTR_REMOTE_GUARD_CREDENTIAL fills in; both buffers freed with FreeContextBuffer
+#[repr(C)]
+struct RemoteGuardCredential {
+    package_name_len: u32,
+    package_name: *mut u8,
+    cred_buffer_len: u32,
+    cred_buffer: *mut u8,
+}
+
 #[repr(C)]
 struct IdentityExW {
     version: u32,
@@ -114,7 +126,7 @@ enum Ctx {
     Pending(Box<Conversation>),
     // the keys, and our own counts of messages each way (the caller's sequence numbers need not
     // agree with the other side's)
-    Done(Keys, u32, u32),
+    Done(Keys, u32, u32, String),
 }
 
 static CTXS: LazyLock<Mutex<std::collections::HashMap<usize, Ctx>>> = LazyLock::new(Default::default);
@@ -301,7 +313,7 @@ unsafe extern "C" fn initialize_security_context(
     log(&format!("token out: {} bytes, done: {done}", out.len()));
     if done {
         let keys = conv.keys.clone().expect("keys when done");
-        map.insert(id, Ctx::Done(keys, 0, 0));
+        map.insert(id, Ctx::Done(keys, 0, 0, user.clone()));
         SEC_E_OK
     } else {
         SEC_I_CONTINUE_NEEDED
@@ -314,7 +326,10 @@ unsafe extern "C" fn delete_security_context(ctx: *mut SecHandle) -> Status {
     SEC_E_OK
 }
 
-unsafe extern "C" fn query_context_attributes(_ctx: *mut SecHandle, attr: u32, buf: *mut c_void) -> Status {
+unsafe extern "C" fn query_context_attributes(ctx: *mut SecHandle, attr: u32, buf: *mut c_void) -> Status {
+    if attr == SECPKG_ATTR_REMOTE_GUARD_CREDENTIAL {
+        return remote_guard_credential(ctx, buf);
+    }
     if attr != SECPKG_ATTR_SIZES {
         return SEC_E_UNSUPPORTED_FUNCTION;
     }
@@ -327,12 +342,36 @@ unsafe extern "C" fn query_context_attributes(_ctx: *mut SecHandle, attr: u32, b
     SEC_E_OK
 }
 
+/// The credential to delegate: package "rdppk", an RDPPK_LOGON (offsets) for the user with the
+/// ticket both sides derived from the exchange
+unsafe fn remote_guard_credential(ctx: *mut SecHandle, buf: *mut c_void) -> Status {
+    let Some(c) = ctx.as_ref().filter(|c| c.upper == CTX_MAGIC) else { return SEC_E_INVALID_HANDLE };
+    let map = CTXS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(Ctx::Done(keys, _, _, user)) = map.get(&c.lower) else { return SEC_E_INVALID_HANDLE };
+    let name: Vec<u8> = rdppk::logon::PACKAGE_NAME.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+    let user: Vec<u16> = user.encode_utf16().collect();
+    let logon = rdppk::logon::pack(&user, &rdppk::logon::ticket(&keys.logon), None);
+    let copy = |b: &[u8]| {
+        let p = alloc(b.len());
+        ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+        p
+    };
+    *(buf as *mut RemoteGuardCredential) = RemoteGuardCredential {
+        package_name_len: name.len() as u32,
+        package_name: copy(&name),
+        cred_buffer_len: logon.len() as u32,
+        cred_buffer: copy(&logon),
+    };
+    log("remote guard credential given");
+    SEC_E_OK
+}
+
 /// the keys and the next sequence number one way (sending, or receiving), counted
 fn keys_of(ctx: *mut SecHandle, sending: bool) -> Option<(Keys, u32)> {
     // SAFETY: a handle pointer from the caller
     let c = unsafe { ctx.as_ref() }.filter(|c| c.upper == CTX_MAGIC)?;
     match CTXS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&c.lower)? {
-        Ctx::Done(k, sent, received) => {
+        Ctx::Done(k, sent, received, _) => {
             let n = if sending { sent } else { received };
             let seq = *n;
             *n += 1;

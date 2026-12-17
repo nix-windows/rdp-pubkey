@@ -40,6 +40,9 @@ pub struct Keys {
     pub negoex: [u8; 32],
     pub client_to_server: [u8; 32],
     pub server_to_client: [u8; 32],
+    /// a one-time logon ticket both sides know: the credential CredSSP delegates after the
+    /// exchange (TSRemoteGuardCreds), which the server redeems once for the authenticated user
+    pub logon: [u8; 32],
 }
 
 impl std::fmt::Debug for Keys {
@@ -50,11 +53,12 @@ impl std::fmt::Debug for Keys {
 
 fn derive(shared: &[u8; 32], transcript: &[u8; 32]) -> Keys {
     let hk = Hkdf::<Sha256>::new(Some(transcript), shared);
-    let mut k = Keys { negoex: [0; 32], client_to_server: [0; 32], server_to_client: [0; 32] };
+    let mut k = Keys { negoex: [0; 32], client_to_server: [0; 32], server_to_client: [0; 32], logon: [0; 32] };
     // the info strings are fixed and the lengths small: expand cannot fail
     hk.expand(b"rdppk negoex", &mut k.negoex).expect("hkdf");
     hk.expand(b"rdppk c2s", &mut k.client_to_server).expect("hkdf");
     hk.expand(b"rdppk s2c", &mut k.server_to_client).expect("hkdf");
+    hk.expand(b"rdppk logon", &mut k.logon).expect("hkdf");
     k
 }
 
