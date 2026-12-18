@@ -1,4 +1,4 @@
-# Installs rdp-pubkey on this machine, by hand (WFVM will do this declaratively): the
+# Installs rdp-pubkey on this machine, by hand (WFVM does it declaratively: `rdp-pubkey.enable`): the
 # subauthentication DLL for LSASS, the credential provider and filter for LogonUI, the data
 # directory with each user's authorized keys, and RDP without Network Level Authentication.
 #

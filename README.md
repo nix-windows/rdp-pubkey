@@ -93,7 +93,9 @@ built natively on Windows, its crates vendored from `Cargo.lock`:
 nix-build <repkgs> -A rdp-pubkey --arg packages '{ rdp-pubkey = <this repo>/nix; }'
 ```
 
-`windows/install.ps1` installs it by hand (WFVM will do it declaratively), then reboot.
+`windows/install.ps1` installs it by hand, then reboot. On a
+[WFVM](https://github.com/obsidiansystems/wfvm) machine (branch `repkgs`), `rdp-pubkey.enable = true`
+does it declaratively, with repkgs' own `rdp-pubkey` package and the users' SSH keys.
 `rdppk-lsatest.exe <user> <token> [<logon type> [rel]]`, run as SYSTEM, submits a logon directly.
 
 The client side is `client/`: `rdp-pubkey-connect` (FreeRDP); its
