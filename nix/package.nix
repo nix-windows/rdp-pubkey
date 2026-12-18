@@ -9,6 +9,14 @@ package {
   source = ../.;
   platforms.os = [ "windows" ];
   uses = [ "cargo" ];
+  # what the package takes from cargo-dyndrv's per-crate derivations (repkgs `cargo.dyndrv`):
+  # the DLLs by their library names, and the test program
+  cargo.units = [
+    "rdppk_ap"
+    "rdppk_cp"
+    "rdppk_sspi"
+    "rdppk-lsatest"
+  ];
   # LSASS and LogonUI load the DLLs by these names; cargo names a cdylib after its crate
   phases.after."cargo.install" = [
     {
