@@ -96,8 +96,8 @@ nix-build <repkgs> -A rdp-pubkey --arg packages '{ rdp-pubkey = <this repo>/nix;
 `windows/install.ps1` installs it by hand (WFVM will do it declaratively), then reboot.
 `rdppk-lsatest.exe <user> <token> [<logon type> [rel]]`, run as SYSTEM, submits a logon directly.
 
-The client side is `client/`: `rdp-pubkey-token` (Python, `ssh-keygen`) and
-`rdp-pubkey-connect` (FreeRDP).
+The client side is `client/`: `rdp-pubkey-connect` (FreeRDP); its
+`rdp-pubkey-token`, which signs through ssh-agent, is a binary of `crates/rdppk-sspi`.
 
 ## License
 
