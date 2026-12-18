@@ -2,6 +2,7 @@
 # provider LogonUI loads (rdppk-cp.dll) and a test program, from the cargo workspace. Built as
 # an out-of-tree repkgs package, natively on Windows:
 #   nix-build <repkgs> -A rdp-pubkey --arg packages '{ rdp-pubkey = <this directory>; }'
+# Keep in sync with repkgs' pkgs/rd/rdp-pubkey/package.nix (its Windows half).
 { package }:
 package {
   name = "rdp-pubkey";
@@ -9,16 +10,18 @@ package {
   source = ../.;
   platforms.os = [ "windows" ];
   uses = [ "cargo" ];
-  # what the package takes from cargo-dyndrv's per-crate derivations (repkgs `cargo.dyndrv`):
-  # the DLLs by their library names, and the test program
+  # the targets taken from cargo-dyndrv's per-crate derivations (`cargo.dyndrv`): the cdylibs by
+  # their library names, and the programs
   cargo.units = [
     "rdppk_ap"
     "rdppk_cp"
     "rdppk_sspi"
     "rdppk-lsatest"
+    "rdppk-verify"
+    "rdp-pubkey-token"
   ];
-  # LSASS and LogonUI load the DLLs by these names; cargo names a cdylib after its crate
   phases.after."cargo.install" = [
+    # LSASS and LogonUI load the DLLs by these names; cargo names a cdylib after its crate
     {
       name = "dll-names";
       run = ''
